@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import * as THREE from 'three'
+import type { PartId } from '../car/types.ts'
 import { createCarAssembly } from './carAssembly.ts'
 import { FAN_SPINNER_NAME } from './carEngine.ts'
 
@@ -37,5 +38,36 @@ test('the fan turns smoothly about its own hub while the shake amount changes, a
   // the car's origin moved the whole part by tens of inches.
   const turnedCentre = new THREE.Box3().setFromObject(fan).getCenter(new THREE.Vector3())
   assert.ok(turnedCentre.distanceTo(restingCentre) < 1.5, `the fan drifted ${turnedCentre.distanceTo(restingCentre).toFixed(2)} in while turning`)
+  assembly.dispose()
+})
+
+test('the glass, handle and mirror swing with their own door and leave the other side shut', () => {
+  const assembly = createCarAssembly()
+  const centre = (id: PartId, index: number): THREE.Vector3 => {
+    assembly.group.updateMatrixWorld(true)
+    return new THREE.Box3().setFromObject(assembly.partObjects(id)[index]!).getCenter(new THREE.Vector3())
+  }
+  for (const id of ['doorGlass', 'doorHandles', 'mirrors'] as const) {
+    const left = centre(id, 1)
+    const right = centre(id, 0)
+    assembly.setOpenness('doorLeft', 1)
+    assert.ok(centre(id, 1).x > left.x + 3, `${id} did not follow the left door out`)
+    assert.ok(centre(id, 0).distanceTo(right) < 1e-6, `the right ${id} moved with the left door`)
+    assembly.setOpenness('doorLeft', 0)
+    assert.ok(centre(id, 1).distanceTo(left) < 1e-6, `${id} did not come back when the door shut`)
+  }
+  assembly.dispose()
+})
+
+test('the driver sits on the left: facing forward, left parts and the steering wheel are at +X', () => {
+  const assembly = createCarAssembly()
+  const box = new THREE.Box3()
+  const x = (id: PartId): number => assembly.partBounds(id, box).getCenter(new THREE.Vector3()).x
+  // Up x forward points left in a right-handed frame.
+  assert.equal(new THREE.Vector3(0, 1, 0).cross(new THREE.Vector3(0, 0, 1)).x, 1)
+  for (const id of ['fenderLeft', 'doorLeft', 'quarterLeft', 'wheelFrontLeft', 'wheelRearLeft', 'steeringWheel'] as const) assert.ok(x(id) > 5, `${id} is on the wrong side`)
+  for (const id of ['fenderRight', 'doorRight', 'quarterRight', 'wheelFrontRight', 'wheelRearRight'] as const) assert.ok(x(id) < -5, `${id} is on the wrong side`)
+  assembly.setExplode(1)
+  assert.ok(x('doorLeft') > 40 && x('doorRight') < -40, 'the doors must fly outward')
   assembly.dispose()
 })

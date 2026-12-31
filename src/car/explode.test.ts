@@ -6,7 +6,7 @@ import { EXPLODE_STAGGER, approach, easeInOut, explodeOffset, hingeAngle, partPr
 const MOVE: ExplodeMove = { direction: [0.6, 0.8, 0], distance: 40, order: 0 }
 
 test('explodeOffset is zero at amount 0', () => {
-  for (const side of ['single', 'left', 'right'] as const) {
+  for (const side of ['single', 'passenger', 'driver'] as const) {
     const offset = explodeOffset(MOVE, 0, side)
     // Compare with the `===` operator rather than assert's Object.is-based strict equal: a
     // flipped-sign zero (`-0`) is still zero for this purpose.
@@ -31,14 +31,14 @@ test('explodeOffset is monotone in amount', () => {
   }
 })
 
-test("side 'left' flips only the X component", () => {
+test("side 'passenger' flips only the X component", () => {
   const single = explodeOffset(MOVE, 1, 'single')
-  const right = explodeOffset(MOVE, 1, 'right')
-  const left = explodeOffset(MOVE, 1, 'left')
-  assert.deepEqual(right, single)
-  assert.equal(left[0], -single[0])
-  assert.equal(left[1], single[1])
-  assert.equal(left[2], single[2])
+  const driver = explodeOffset(MOVE, 1, 'driver')
+  const passenger = explodeOffset(MOVE, 1, 'passenger')
+  assert.deepEqual(driver, single)
+  assert.equal(passenger[0], -single[0])
+  assert.equal(passenger[1], single[1])
+  assert.equal(passenger[2], single[2])
 })
 
 test('hingeAngle is 0 when closed and openAngle when fully open', () => {

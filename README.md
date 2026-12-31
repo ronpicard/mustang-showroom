@@ -1,20 +1,24 @@
 # Mustang Showroom
 
-Mustang Showroom is a 1969 Ford Mustang SportsRoof — a Mach 1 dressed in the John Wick "Boss 429" look — standing under its own spotlights on a turntable in a dark, polished dealership at night. It opens straight into the showroom with the turntable turning, the lights on and the engine running (its sound starts at your first click or key press, as browsers require): orbit the car, change the paint, open the hood, doors and trunk, drag the explode slider to pull it apart into its parts, click any part to read about it while the rest of the car turns glass-clear around it, or switch the lights and engine off and on. Play the [live demo](https://ronpicard.github.io/mustang-showroom/) — it works on both phones and desktops.
+![The charcoal 1969 Mustang fastback on its turntable, reflected in the dark studio floor](public/preview.jpg)
+
+Mustang Showroom puts a 1969 Ford Mustang SportsRoof, dressed in the John Wick "Boss 429" look, on a turntable in a dark photo studio. Walk round it, repaint it, open it up, rev it, or pull it apart into more than fifty named parts and read about each one. See the [live demo](https://ronpicard.github.io/mustang-showroom/), on a phone or a desktop.
+
+It opens with the turntable turning, the lights on and the engine running. Browsers keep sound off until your first click, tap or key press.
 
 There is no game and no scoring: it is a car to look at and take apart.
 
 ## What you can do
 
-- Orbit, pan-free, and zoom around the car on its turntable, or jump to fixed views (front, rear three-quarter, side, top, engine bay, interior, wheel).
-- Change the paint between the film car's charcoal and seven genuine 1969 Ford colours.
-- Inspect glossy clearcoat paint, lightly tinted glass, textured rubber and cabin materials, and low-profile street tires on polished five-spoke wheels. Broad studio fill lights show the body contours without washing out the chrome.
-- Curved fender shoulders and rear quarters, close panel joints, recessed quad headlights and a fine metal grille give the body a more natural shape. Deep gunmetal charcoal, twin satin-black rally stripes, a compact black scoop and front/rear spoilers give it a John Wick–inspired finish. The stripes stay black across paint choices and move with their panels.
-- Open the hood, both doors and the trunk, individually or all at once.
-- Drag the explode slider to pull every panel, trim piece, wheel, chassis component and engine part apart along its own path, staggered so the outer panels move first.
-- Click any part of the car — inside or out, open or exploded — to select it, fly the camera to it, and read its name, group, description and specs in the side panel.
-- Switch the headlights and taillights on, and start the engine: a real V8's solenoid clunks and starter cranks, it catches and settles into a recorded, lumpy idle, shaking the engine bay as it does; hold Space to rev it (a recorded blip, with a 1969 Mustang 302 layered on hard revs) and it winds down with a couple of pops when you switch it off.
-- Toggle the turntable's rotation and read the car's history in the About panel.
+- **Look round it.** Drag to orbit and scroll or pinch to zoom, or jump to one of nine views, from the showcase to the driver's cabin, the engine bay and a front wheel. The car always fits in the space the panels leave free, and the camera swings round it instead of cutting through it.
+- **Repaint it** in the film car's charcoal or seven genuine 1969 Ford colours.
+- **Open it.** The hood, both doors and the trunk swing on their hinges, and each door takes its glass, handle and mirror with it.
+- **Pull it apart.** The explode slider moves every panel, wheel, chassis component and engine part along its own path, and the car rises so nothing sinks into the floor.
+- **Read about any part.** Click it on the car or find it in the parts list. The rest of the car turns glass-clear and the camera flies in. Step to the next or previous part from the details panel.
+- **Start it and rev it.** Hold Rev or `Space`. The engine plays recordings of real V8s, shakes the engine bay, and winds down with a couple of pops when you switch it off.
+- **Switch** the headlights, turntable and sound, and read the car's history under About.
+
+The parts list and details panel can be closed at any size. On a phone the controls sit in one tabbed bar at the bottom. If your device asks for reduced motion, the turntable starts still and camera moves are instant.
 
 ## Keyboard
 
@@ -39,10 +43,11 @@ There is no game and no scoring: it is a car to look at and take apart.
 | `R` | Toggle the turntable |
 | `P` | Next paint |
 | `M` | Mute |
+| `B` | Show or hide the parts list |
 | `?` or `I` | About |
 | `Escape` | Close About, else deselect the part |
 
-Keys are ignored while an input or select element has focus.
+Shortcuts are ignored while you type in the parts search, and combinations with Ctrl, Cmd or Alt are left to the browser.
 
 ## The car
 
@@ -51,7 +56,7 @@ The showroom models a 1969 Ford Mustang SportsRoof (fastback) from its published
 ## Tech stack
 
 - React 19 and TypeScript (strict) for the toolbar, parts, info and about panels
-- Plain three.js for the showroom, the car and every material: physically based paint with clearcoat, chrome, glass and a reflective floor, lit by long soft light panels and wall lightboxes, with ambient occlusion and bloom on the fixtures
+- Plain three.js for the showroom, the car and every material: clearcoat paint with metallic flake, chrome, glass that keeps its reflections, and a blurred mirror floor. A light tent drawn in a shader provides the reflections, with ambient occlusion and bloom where the device can afford them
 - The car is built in code, no 3D model: its geometry is generated from named dimensions. The engine plays four short field recordings (start, idle loop, two rev blips, see [Sound credits](#sound-credits)) pitch-shifted through Web Audio to follow an rpm model; if they fail to load, the same model drives a V8 synthesised at start-up as looping exhaust-pulse waveforms (a cross-plane firing order through two pipe resonators). The latch, explode and light sounds are synthesised
 - Vite for building and development
 - Node's built-in test runner (`node:test`), no separate test framework
@@ -68,7 +73,7 @@ src/render/  the three.js engine and its public API, the car builders (body, tri
 src/audio.ts the Web Audio engine (starter, catch, idle, rev and shutdown, from the recordings or the synthesised loops) and the latch, explode and light sounds
 src/engineSound.ts offline synthesis of the fallback V8 loops and the starter, pure maths with unit tests
 public/sounds/ the engine recordings, cut to a start clip, a seamless idle loop and two rev blips
-src/ui/      React components for the toolbar, parts panel, info panel, about panel, and settings storage
+src/ui/      React components for the top bar, control dock, parts, details and about panels, plus keyboard shortcuts, panel measuring and settings storage
 src/App.tsx  application state and wiring; src/main.tsx is the entry point
 ```
 
@@ -80,11 +85,11 @@ Requires Node >= 22.12.
 | --- | --- |
 | `npm install` | Install dependencies |
 | `npm run dev` | Start the dev server |
-| `npm test` | Run the car data, dimensions, explode-maths, car-body, UI and engine-sound tests |
+| `npm test` | Run the car data, explode maths, camera maths, car geometry, UI and engine-sound tests |
 | `npm run build` | Type-check and build for production |
 | `npm run preview` | Preview the production build locally |
 
-Add `?quality=high` or `?quality=low` to the address to pin the rendering cost; otherwise the engine steps it down by itself when frames stay slow.
+Add `?quality=high` or `?quality=low` to the address to pin the rendering cost. Otherwise the engine steps it down when frames stay slow, and stops drawing when nothing moves.
 
 ## Deployment
 

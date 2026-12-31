@@ -31,12 +31,12 @@ export function partProgress(order: number, amount: number): number {
 
 /**
  * The offset (inches, car space) a part carries at explode `amount`. `side` flips the X component
- * for the left-hand object of a mirrored part, so both sides move outward.
+ * for the passenger-side (x < 0) object of a mirrored part, so both sides move outward.
  */
-export function explodeOffset(move: ExplodeMove, amount: number, side: 'left' | 'right' | 'single' = 'single'): Vec3 {
+export function explodeOffset(move: ExplodeMove, amount: number, side: 'driver' | 'passenger' | 'single' = 'single'): Vec3 {
   const progress = partProgress(move.order, amount)
   const distance = move.distance * progress
-  const sx = side === 'left' ? -1 : 1
+  const sx = side === 'passenger' ? -1 : 1
   return [move.direction[0] * distance * sx, move.direction[1] * distance, move.direction[2] * distance]
 }
 

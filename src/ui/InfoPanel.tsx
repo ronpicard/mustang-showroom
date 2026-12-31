@@ -1,75 +1,58 @@
 import { isHingedPart, partById } from '../car/parts.ts'
 import type { HingedPartId, PartId } from '../car/types.ts'
+import Icon from './Icon.tsx'
 import { GROUP_LABEL } from './PartsPanel.tsx'
 
 interface InfoPanelProps {
   selected: PartId | null
+  /** What to keep on show while the panel slides away. */
+  last: PartId | null
   open: Record<HingedPartId, boolean>
-  onFocus: () => void
+  onStep: (direction: 1 | -1) => void
   onToggleOpen: (part: HingedPartId) => void
   onClose: () => void
 }
 
-/** The four things to try, shown when nothing is selected yet. */
-const HINT_LIST: readonly string[] = [
-  'Orbit and zoom to look around',
-  'Drag the Explode slider to pull it apart',
-  'Open the hood, doors and trunk',
-  'Change the paint from the rack below',
-]
-
-/**
- * Docked on the right on desktop, a bottom sheet on phones (hidden there until a part is
- * selected — see the `.info-panel-empty` rule in `styles.css`). Shows the selected part's name,
- * group, description and specs, or a hint card when nothing is selected.
- */
-export default function InfoPanel({ selected, open, onFocus, onToggleOpen, onClose }: InfoPanelProps) {
-  const part = selected ? partById(selected) : null
-  const hinged = part ? isHingedPart(part.id) : false
+/** The selected part's story. It is only there while something is selected. */
+export default function InfoPanel({ selected, last, open, onStep, onToggleOpen, onClose }: InfoPanelProps) {
+  const shown = selected ?? last
+  const part = shown ? partById(shown) : null
+  const hinged = part && isHingedPart(part.id) ? (part.id as HingedPartId) : null
 
   return (
-    <div className={`info-panel glass-panel${part ? '' : ' info-panel-empty'}`}>
-      {part ? (
+    <aside className="panel info" data-docked={selected !== null} inert={selected === null} aria-label="Selected part">
+      {part && (
         <>
-          <div className="info-panel-header">
-            <span className="info-panel-group">{GROUP_LABEL[part.group]}</span>
-            <h2 className="info-panel-title">{part.name}</h2>
+          <div className="panel-head">
+            <div aria-live="polite">
+              <p className="info-group">{GROUP_LABEL[part.group]}</p>
+              <h2>{part.name}</h2>
+            </div>
+            <button type="button" className="icon-button" aria-label="Close part details" onClick={onClose}><Icon name="close" /></button>
           </div>
-          <p className="info-panel-description">{part.description}</p>
-          <table className="specs-table">
-            <tbody>
+          <div className="panel-scroll" key={part.id} tabIndex={0} role="region" aria-label={`About the ${part.name}`}>
+            <p>{part.description}</p>
+            <dl className="specs">
               {part.specs.map((spec) => (
-                <tr key={spec.label}>
-                  <td className="specs-label">{spec.label}</td>
-                  <td className="specs-value tabular">{spec.value}</td>
-                </tr>
+                <div key={spec.label}>
+                  <dt>{spec.label}</dt>
+                  <dd>{spec.value}</dd>
+                </div>
               ))}
-            </tbody>
-          </table>
-          <div className="info-panel-actions">
-            <button type="button" className="secondary-button" onClick={onFocus}>
-              Focus
-            </button>
+            </dl>
+          </div>
+          <div className="info-actions">
             {hinged && (
-              <button type="button" className="secondary-button" onClick={() => onToggleOpen(part.id as HingedPartId)}>
-                {open[part.id as HingedPartId] ? 'Close' : 'Open'}
+              <button type="button" className="button" aria-pressed={open[hinged]} onClick={() => onToggleOpen(hinged)}>
+                {open[hinged] ? 'Shut' : 'Open'}
               </button>
             )}
-            <button type="button" className="secondary-button" onClick={onClose}>
-              Close
-            </button>
+            <span className="spacer" />
+            <button type="button" className="icon-button" aria-label="Previous part" title="Previous part" onClick={() => onStep(-1)}><Icon name="previous" /></button>
+            <button type="button" className="icon-button" aria-label="Next part" title="Next part" onClick={() => onStep(1)}><Icon name="next" /></button>
           </div>
         </>
-      ) : (
-        <div className="info-panel-hint">
-          <h2 className="info-panel-title">Click a part of the car</h2>
-          <ul className="hint-list">
-            {HINT_LIST.map((line) => (
-              <li key={line}>{line}</li>
-            ))}
-          </ul>
-        </div>
       )}
-    </div>
+    </aside>
   )
 }

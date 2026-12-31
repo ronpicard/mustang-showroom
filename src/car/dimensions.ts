@@ -1,6 +1,6 @@
 /**
  * The 1969 Mustang SportsRoof (fastback) laid out in car space: inches, +Y up, +Z toward the nose,
- * +X toward the passenger side, origin on the ground midway between the axles. See `types.ts`.
+ * +X toward the driver side, origin on the ground midway between the axles. See `types.ts`.
  *
  * Every builder under `src/render/` positions its parts from these constants so that panels,
  * trim, wheels, engine and interior meet at the same seams. Published figures are used where
@@ -38,10 +38,10 @@ export const WHEEL_CENTER_X_REAR = TRACK_REAR / 2
 
 /** The four wheel centres in car space, in the order the catalogue lists them. */
 export const WHEEL_CENTERS = {
-  wheelFrontLeft: [-WHEEL_CENTER_X_FRONT, WHEEL_CENTER_Y, FRONT_AXLE_Z],
-  wheelFrontRight: [WHEEL_CENTER_X_FRONT, WHEEL_CENTER_Y, FRONT_AXLE_Z],
-  wheelRearLeft: [-WHEEL_CENTER_X_REAR, WHEEL_CENTER_Y, REAR_AXLE_Z],
-  wheelRearRight: [WHEEL_CENTER_X_REAR, WHEEL_CENTER_Y, REAR_AXLE_Z],
+  wheelFrontLeft: [WHEEL_CENTER_X_FRONT, WHEEL_CENTER_Y, FRONT_AXLE_Z],
+  wheelFrontRight: [-WHEEL_CENTER_X_FRONT, WHEEL_CENTER_Y, FRONT_AXLE_Z],
+  wheelRearLeft: [WHEEL_CENTER_X_REAR, WHEEL_CENTER_Y, REAR_AXLE_Z],
+  wheelRearRight: [-WHEEL_CENTER_X_REAR, WHEEL_CENTER_Y, REAR_AXLE_Z],
 } as const
 
 /** Wheel arch openings in the body sides: centred on the axles, this radius, at this height. */
@@ -128,8 +128,10 @@ export const BUMPER_HEIGHT = 3.2
 // -------------------------------------------------------------------------------------------
 
 export const HALF_WIDTH = OVERALL_WIDTH / 2 // 35.65
-/** Widest point of the body sides, at the belt line over the doors and quarters. */
+/** Widest point of the body sides, a little above the middle of the doors. */
 export const BODY_HALF_WIDTH = 35.2
+/** From there the sides lean in toward the glass by this much at the belt line. */
+export const BELT_TUMBLEHOME = 1.1
 /** The rockers tuck in under the doors. */
 export const ROCKER_HALF_WIDTH = 32.5
 /** The body narrows toward the nose and tail. */
@@ -144,7 +146,7 @@ export const WINDSHIELD_BASE_HALF_WIDTH = 28
 export const WINDSHIELD_TOP_HALF_WIDTH = 24
 export const REAR_GLASS_BASE_HALF_WIDTH = 24.5
 /** Bumpers span this far out and wrap back around the corners. */
-export const BUMPER_HALF_WIDTH = 35.5
+export const BUMPER_HALF_WIDTH = 34.7
 export const BUMPER_WRAP_DEPTH = 6
 
 // -------------------------------------------------------------------------------------------
@@ -154,7 +156,7 @@ export const BUMPER_WRAP_DEPTH = 6
 /** 1969 quad headlights: an outer pair in the fender ends and an inner pair inside the grille. */
 export const HEADLIGHT_DIAMETER = 5.75
 export const HEADLIGHT_Y = 27.5
-export const HEADLIGHT_OUTER_X = 30.5
+export const HEADLIGHT_OUTER_X = 29.2
 export const HEADLIGHT_OUTER_Z = NOSE_Z - 1
 export const HEADLIGHT_INNER_X = 19.5
 export const HEADLIGHT_INNER_Z = NOSE_Z - 4.5
@@ -259,8 +261,8 @@ export const SHOCK_TOWER_X = 19.5
 export const SHOCK_TOWER_Z = 56
 export const SHOCK_TOWER_TOP_Y = 31
 /** Battery on the passenger side of the radiator support; alternator on the driver side. */
-export const BATTERY_CENTER: readonly [number, number, number] = [25, 27, 75]
-export const ALTERNATOR_CENTER: readonly [number, number, number] = [-14, 26, 74]
+export const BATTERY_CENTER: readonly [number, number, number] = [-25, 27, 75]
+export const ALTERNATOR_CENTER: readonly [number, number, number] = [14, 26, 74]
 /** Transmission behind the block, driveshaft to the rear axle. */
 export const TRANSMISSION_FRONT_Z = ENGINE_CENTER[2] - ENGINE_BLOCK_LENGTH / 2
 export const TRANSMISSION_REAR_Z = 12
@@ -303,7 +305,7 @@ export const SEAT_CUSHION_Y = 19
 export const SEAT_BACK_TOP_Y = 40
 export const REAR_SEAT_Z = -32
 /** Steering wheel on the driver's side. */
-export const STEERING_WHEEL_CENTER: readonly [number, number, number] = [-FRONT_SEAT_X, 32, 8]
+export const STEERING_WHEEL_CENTER: readonly [number, number, number] = [FRONT_SEAT_X, 31, 2.5]
 export const STEERING_WHEEL_DIAMETER = 15
 /** The wheel is tilted back from vertical by this many radians about the X axis. */
 export const STEERING_WHEEL_TILT = 0.5
@@ -319,4 +321,5 @@ export const SHIFTER_Z = 2
 export const CAR_CENTER: readonly [number, number, number] = [0, OVERALL_HEIGHT / 2, (NOSE_Z + TAIL_Z) / 2]
 /** The turntable platform under the car. */
 export const TURNTABLE_RADIUS = 118
-export const TURNTABLE_HEIGHT = 2.5
+/** The platform is flush with the studio floor. */
+export const TURNTABLE_HEIGHT = 0

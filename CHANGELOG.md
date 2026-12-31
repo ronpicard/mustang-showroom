@@ -4,6 +4,24 @@ All notable changes to Mustang Showroom are documented in this file, following t
 
 ## [Unreleased]
 
+### New look and layout, 2026-12-31
+
+- The car is never covered. Every view is measured against the space the open panels leave free, the parts list and details panel collapse, and the controls sit in one dock. Phones get a tabbed bar at the bottom, and every control fits from 320 px up.
+- The studio is new: soft light panels instead of hard bright rectangles, a blurred mirror floor and a flush turntable. Paint has metallic flake and a clear coat, and glass keeps its reflections.
+- New wheels with sculpted spokes, deep polished lips and visible brakes. The body has tumblehome, a side character line, rounded nose corners, sculpted quarter scoops and bullet mirrors.
+- The Interior view now sits inside the cabin, facing a rebuilt dashboard with lit dials, a radio, heater controls and a clock.
+- Camera moves swing round the car and can be interrupted by a drag. They are instant when the device asks for reduced motion.
+- The parts list has a search field, and the details panel steps to the next or previous part. `B` shows or hides the list.
+
+Fixed in the same update:
+
+- The car was mirrored: the driver sat on the right and the "driver side" parts were on the passenger side. It is now left-hand drive throughout.
+- Door handles and mirrors stayed in mid-air when the doors opened.
+- The exploded view ran off the screen, and its chassis parts sank through the floor.
+- The floor pan cut through the rear tyres, the leaf springs were flattened almost to the ground, and the filler neck poked through the fuel cap.
+- Rev could stick on when the window lost focus, and shortcuts fired on Ctrl and Cmd combinations.
+- A plain click on the floor no longer drops the chosen camera view.
+
 ### Added
 
 - Selecting a part now turns the rest of the car into faint matte glass, with its chrome and clearcoat sparkle turned down, so the chosen part stands out wherever it sits, even deep in the engine bay or under the floor. Hovering another part shows it solid again, and deselecting restores the car.

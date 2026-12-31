@@ -1,55 +1,48 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { FACT_SECTIONS, VEHICLE_SUBTITLE, VEHICLE_TITLE } from '../car/facts.ts'
+import Icon from './Icon.tsx'
+import { SHORTCUT_LEGEND } from './shortcuts.ts'
 
 interface AboutPanelProps {
   onClose: () => void
 }
 
-/** Every binding `App.tsx` listens for, kept in sync with the switch there. */
-const KEYBOARD_LEGEND: readonly { label: string; keys: string }[] = [
-  { label: 'Camera presets', keys: '1 – 9' },
-  { label: 'Toggle explode', keys: 'E' },
-  { label: 'Hood', keys: 'H' },
-  { label: 'Doors', keys: 'D' },
-  { label: 'Trunk', keys: 'T' },
-  { label: 'Headlights', keys: 'L' },
-  { label: 'Start / stop engine', keys: 'S' },
-  { label: 'Rev (hold, while running)', keys: 'Space' },
-  { label: 'Turntable', keys: 'R' },
-  { label: 'Next paint', keys: 'P' },
-  { label: 'Mute', keys: 'M' },
-  { label: 'About', keys: '? / I' },
-  { label: 'Close', keys: 'Esc' },
-]
-
 const CONTROLS_SECTION_ID = 'controls'
 
-/**
- * A large centred modal reading `FACT_SECTIONS`: a section nav on the left on desktop, a
- * scrollable column of paragraphs and an optional spec table on the right. Closes on the
- * backdrop click, the × button, or Escape (handled by `App.tsx`, which owns the key listener).
- */
+/** The car's story, the controls and the credits, in a native modal dialog (which keeps the
+ * keyboard inside it, closes on Escape and hands focus back afterwards). */
 export default function AboutPanel({ onClose }: AboutPanelProps) {
   const [activeId, setActiveId] = useState(FACT_SECTIONS[0]!.id)
   const active = FACT_SECTIONS.find((section) => section.id === activeId) ?? FACT_SECTIONS[0]!
   const showingControls = activeId === CONTROLS_SECTION_ID
 
+  const dialogRef = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const dialog = dialogRef.current
+    if (dialog && !dialog.open) dialog.showModal()
+    return () => dialog?.close()
+  }, [])
+
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div
-        className="about-panel glass-panel"
-        role="dialog"
-        aria-modal="true"
+      <dialog
+        ref={dialogRef}
+        className="about"
         aria-label="About the car"
-        onClick={(event) => event.stopPropagation()}
+        onCancel={(event) => {
+          event.preventDefault()
+          onClose()
+        }}
+        onClick={(event) => {
+          if (event.target === event.currentTarget) onClose()
+        }}
       >
         <div className="about-header">
           <div>
             <h2 className="about-title">{VEHICLE_TITLE}</h2>
             <p className="about-subtitle">{VEHICLE_SUBTITLE}</p>
           </div>
-          <button type="button" className="icon-button about-close" aria-label="Close" onClick={onClose}>
-            ×
+          <button type="button" className="icon-button" aria-label="Close" onClick={onClose}>
+            <Icon name="close" />
           </button>
         </div>
 
@@ -77,14 +70,14 @@ export default function AboutPanel({ onClose }: AboutPanelProps) {
           </nav>
 
           {showingControls ? (
-            <div className="about-content">
+            <div className="about-content" tabIndex={0} role="region" aria-label={showingControls ? 'Controls' : active.title} key={activeId}>
               <h3 className="about-content-title">Controls</h3>
               <p className="about-paragraph">
-                Drag to orbit and scroll or pinch to zoom. Click any part of the car to read about it. On a
-                keyboard:
+                Drag to look round the car, and scroll or pinch to zoom. Click or tap any part to read about it.
+                On a keyboard:
               </p>
               <dl className="legend-list">
-                {KEYBOARD_LEGEND.map((row) => (
+                {SHORTCUT_LEGEND.map((row) => (
                   <div className="legend-row" key={row.label}>
                     <dt>{row.label}</dt>
                     <dd className="tabular">{row.keys}</dd>
@@ -92,7 +85,7 @@ export default function AboutPanel({ onClose }: AboutPanelProps) {
                 ))}
               </dl>
               <p className="about-paragraph about-credits">
-                Engine recordings: the start and blip are a Chevrolet 350 and a Studebaker V8 by{' '}
+                Engine recordings: the start is a Studebaker V8 and the idle and blip are a Chevrolet 350, both by{' '}
                 <a href="https://freesound.org/people/lonemonk/" target="_blank" rel="noreferrer">
                   lonemonk
                 </a>{' '}
@@ -108,7 +101,7 @@ export default function AboutPanel({ onClose }: AboutPanelProps) {
               </p>
             </div>
           ) : (
-          <div className="about-content">
+          <div className="about-content" tabIndex={0} role="region" aria-label={showingControls ? 'Controls' : active.title} key={activeId}>
             <h3 className="about-content-title">{active.title}</h3>
             {active.paragraphs.map((paragraph, index) => (
               <p className="about-paragraph" key={index}>
@@ -116,21 +109,18 @@ export default function AboutPanel({ onClose }: AboutPanelProps) {
               </p>
             ))}
             {active.table && (
-              <table className="specs-table about-table">
-                <tbody>
+              <dl className="specs">
                   {active.table.map((row) => (
-                    <tr key={row.label}>
-                      <td className="specs-label">{row.label}</td>
-                      <td className="specs-value tabular">{row.value}</td>
-                    </tr>
+                    <div key={row.label}>
+                      <dt>{row.label}</dt>
+                      <dd>{row.value}</dd>
+                    </div>
                   ))}
-                </tbody>
-              </table>
+              </dl>
             )}
           </div>
           )}
         </div>
-      </div>
-    </div>
+      </dialog>
   )
 }

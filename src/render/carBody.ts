@@ -57,7 +57,7 @@ import {
   WINDSHIELD_TOP_Y,
   WINDSHIELD_TOP_Z,
 } from '../car/dimensions.ts'
-import { greenhouseAt, loft, sectionHalfWidth, stationAt } from './bodyProfile.ts'
+import { greenhouseAt, loft, noseLean, sectionHalfWidth, stationAt } from './bodyProfile.ts'
 import type { Station } from './bodyProfile.ts'
 import type { CarMaterials } from './carMaterials.ts'
 import { tagPart } from './partBuild.ts'
@@ -75,7 +75,7 @@ import type { PartBuild } from './partBuild.ts'
  * mouldings (built as tubes, which are winding-safe by construction).
  */
 
-/** +1 builds the passenger (right, +X) side, -1 the driver (left, -X) side. */
+/** +1 builds the driver's (left, +X) side, -1 the passenger's (right, -X) side. */
 type Side = 1 | -1
 
 // -------------------------------------------------------------------------------------------
@@ -83,7 +83,7 @@ type Side = 1 | -1
 // -------------------------------------------------------------------------------------------
 
 /** Every panel's outline is inset this far from the true seam, so a dark gap line shows. */
-const PANEL_GAP = 0.08
+const PANEL_GAP = 0.1
 /** The inward-turned return lip at an open panel edge, so it reads as folded steel, not paper. */
 const FLANGE_DEPTH = 0.5
 /** Hood, trunk and roof inner skins sit this far below their outer skin. */
@@ -93,14 +93,11 @@ const MOULDING_WIDTH = 0.32
 /** Width of the chrome drip rail along the roof edge. */
 const DRIP_RAIL_WIDTH = 0.5
 /** Radius of the rolled lip around each wheel arch opening. */
-const ARCH_LIP_TUBE_RADIUS = 0.32
-/** Turn-signal lamps in the front valance: lens proud of the panel (which curves away by up to 0.4 in
- * across the lamp), backing recessed behind it. */
-/** The cut-out is masked per grid cell, so the bezel is wide enough to hide its stepped edge. */
+const ARCH_LIP_TUBE_RADIUS = 0.2
+/** Turn-signal lamps in the front valance. Each one is set square to the panel where it sits. */
 const TURN_SIGNAL_HOLE_RADIUS = 1.6
-const TURN_SIGNAL_LENS_STANDOFF = 0.5
-const TURN_SIGNAL_BACKING_INSET = 1
-const TURN_SIGNAL_BEZEL_WIDTH = 1.6
+const TURN_SIGNAL_LENS_RADIUS = 1.85
+const TURN_SIGNAL_BEZEL_RADIUS = 0.22
 
 /** 1969 Mach 1 pedestal rear spoiler: the blade's span, tip to tip. */
 const SPOILER_SPAN = 62
@@ -271,7 +268,7 @@ export function buildProfileRows(
     const row: THREE.Vector3[] = []
     for (let j = 0; j <= ySeg; j++) {
       const y = y0 + (y1 - y0) * (j / ySeg)
-      row.push(new THREE.Vector3(sectionHalfWidth(s, y, includeCrease) * side, y, z))
+      row.push(new THREE.Vector3(sectionHalfWidth(s, y, includeCrease) * side, y, z + noseLean(z, y)))
     }
     rows.push(row)
   }
@@ -283,7 +280,8 @@ function crownRow(halfWidth: number, creaseY: number, centerY: number, z: number
   const row: THREE.Vector3[] = []
   for (let j = 0; j <= xSeg; j++) {
     const u = (j / xSeg) * 2 - 1
-    row.push(new THREE.Vector3(halfWidth * u, creaseY + (centerY - creaseY) * (1 - u * u), z))
+    const y = creaseY + (centerY - creaseY) * (1 - u * u)
+    row.push(new THREE.Vector3(halfWidth * u, y, z + noseLean(z, y)))
   }
   return row
 }
@@ -299,7 +297,6 @@ function topRows(zFrom: number, zTo: number, zSeg: number, xSeg: number, insetX:
   return rows
 }
 
-/** Low-gloss rally bands follow the actual panel skin, including its crown and hinge motion. */
 /** The Mach 1 lower side stripe: a satin-black band lying on the panel's skin just above the rocker,
  * clipped to `zFrom..zTo` (the stripe ends short of each wheel opening) and to the arch when given. */
 function sideStripe(zFrom: number, zTo: number, side: Side, materials: CarMaterials, arch?: { z: number; y: number; r: number }): THREE.Mesh {
@@ -311,6 +308,7 @@ function sideStripe(zFrom: number, zTo: number, side: Side, materials: CarMateri
   return stripe
 }
 
+/** Low-gloss rally bands follow the actual panel skin, including its crown and hinge motion. */
 function rallyStripes(rows: readonly (readonly THREE.Vector3[])[], materials: CarMaterials): THREE.Group {
   const group = new THREE.Group()
   group.name = 'rallyStripes'
@@ -342,13 +340,6 @@ function insideCircleXY(p: THREE.Vector3, c: { x: number; y: number; r: number }
   return a * a + b * b < c.r * c.r
 }
 
-function circlePatch(x: number, y: number, z: number, r: number, facing: 1 | -1): THREE.BufferGeometry {
-  const geo = new THREE.CircleGeometry(r, 20)
-  if (facing === -1) geo.rotateY(Math.PI)
-  geo.translate(x, y, z)
-  return geo
-}
-
 /** The closed boundary loop of a grid, walked clockwise from the first row. */
 function perimeterLoop(rows: readonly (readonly THREE.Vector3[])[]): THREE.Vector3[] {
   const colCount = rows[0].length
@@ -371,7 +362,7 @@ function boundaryMoulding(rows: readonly (readonly THREE.Vector3[])[]): THREE.Bu
  * A flat, arch-shaped patch of dark inner-fender panel behind the wheel opening. Built as a
  * masked grid (not `THREE.CircleGeometry`) because the arch's full circle — centre
  * `WHEEL_ARCH_CENTER_Y`, radius `WHEEL_ARCH_RADIUS` — dips below the ground on this car. It stops
- * at the rocker's bottom edge like the real inner fender: any lower and it hangs beneath the
+ * at the panel's lower edge like the real inner fender: any lower and it hangs beneath the
  * sill as a dark wall that shows ahead of and behind the tyre from a low camera, flickering in
  * and out as the turntable turns its single face toward and away from the viewer.
  */
@@ -379,7 +370,7 @@ function wheelhouseGeometry(side: Side, axleZ: number, panelX: number): THREE.Bu
   const r = WHEEL_ARCH_RADIUS + 1.5
   const ZSEG = 16
   const YSEG = 16
-  const yLow = Math.max(ROCKER_BOTTOM_Y, WHEEL_ARCH_CENTER_Y - r)
+  const yLow = ROCKER_TOP_Y
   const yHigh = WHEEL_ARCH_CENTER_Y + r
   const rows: THREE.Vector3[][] = []
   for (let i = 0; i <= ZSEG; i++) {
@@ -433,7 +424,8 @@ function fenderNoseGeometry(side: Side): THREE.BufferGeometry {
     rows.push(Array.from({ length: 29 }, (_, j) => {
       const u = j / 28
       const x = THREE.MathUtils.lerp(station.crease[0], outer, u)
-      return new THREE.Vector3(x * side, y, NOSE_Z - 0.45 - 1.1 * Math.sin(Math.PI * u) * Math.sin(Math.PI * t))
+      const dish = 1.1 * Math.sin(Math.PI * u) * Math.sin(Math.PI * t)
+      return new THREE.Vector3(x * side, y, NOSE_Z - 0.08 - dish + noseLean(NOSE_Z, y))
     }))
   }
   return gridGeometry(rows, side === 1, (p) => insideCircleXY(p, {
@@ -649,6 +641,15 @@ function aPillar(materials: CarMaterials, side: Side): THREE.Mesh {
   return mesh(new THREE.TubeGeometry(curve, 8, 1.25, 8, false), materials.paint)
 }
 
+/**
+ * Half-width of the sail panel a fraction `t` of the way from the belt to the roof edge. It leaves
+ * the quarter panel standing nearly upright and leans in as it climbs, so the two read as one skin.
+ */
+function sailHalfWidth(beltX: number, roofX: number, t: number): number {
+  const lean = THREE.MathUtils.lerp(t, t * t, 0.45)
+  return beltX + (roofX - beltX) * lean
+}
+
 /** Fills from the quarter's belt line up to the roof edge, framing the rear glass. */
 function sailPanelGeometry(side: Side): THREE.BufferGeometry {
   const ZSEG = 28
@@ -663,7 +664,7 @@ function sailPanelGeometry(side: Side): THREE.BufferGeometry {
     const row: THREE.Vector3[] = []
     for (let j = 0; j <= YSEG; j++) {
       const t = j / YSEG
-      row.push(new THREE.Vector3((s.belt[0] + (gh.top[0] - s.belt[0]) * t + 0.9 * Math.sin(Math.PI * t)) * side, s.belt[1] + (gh.top[1] - s.belt[1]) * t, z))
+      row.push(new THREE.Vector3(sailHalfWidth(s.belt[0], gh.top[0], t) * side, s.belt[1] + (gh.top[1] - s.belt[1]) * t, z))
     }
     rows.push(row)
   }
@@ -720,20 +721,20 @@ function buildFenderSide(materials: CarMaterials, side: Side, id: PartId): PartB
 
   const sideRows = buildProfileRows(zFrom, zTo, ZSEG, YSEG, side, (s) => s.rockerTop[1], (s) => s.belt[1], false)
   const sideGeom = gridGeometry(sideRows, side === 1, (p) => insideCircleZY(p, arch))
-  const shoulderRows = sideRows.map((row) => {
-    const z = row[0].z
+  const shoulderRows = sideRows.map((_, i) => {
+    const z = zFrom + (zTo - zFrom) * (i / ZSEG)
     const s = stationAt(z)
     return Array.from({ length: SHOULDER_YSEG + 1 }, (_, j) => {
       const t = j / SHOULDER_YSEG
       const swell = 0.3 * Math.sin(Math.PI * t) * Math.sin(Math.PI * (zFrom - z) / (zFrom - zTo))
-      return new THREE.Vector3(THREE.MathUtils.lerp(s.belt[0], s.crease[0], t) * side,
-        THREE.MathUtils.lerp(s.belt[1], s.crease[1], t) + swell, z)
+      const y = THREE.MathUtils.lerp(s.belt[1], s.crease[1], t) + swell
+      return new THREE.Vector3(THREE.MathUtils.lerp(s.belt[0], s.crease[0], t) * side, y, z + noseLean(z, y))
     })
   })
   const shoulderGeom = gridGeometry(shoulderRows, side === 1)
 
   const rearEdge = sideRows[sideRows.length - 1].concat(shoulderRows[shoulderRows.length - 1].slice(1))
-  const rearFlange = loft([rearEdge, dropped(rearEdge, 'z', side * 0 + FLANGE_DEPTH)])
+  const rearFlange = loft([rearEdge, dropped(rearEdge, 'z', FLANGE_DEPTH)])
 
   const { lipGeom, wheelhouseGeom } = archLipAndWheelhouse(side, FRONT_AXLE_Z)
   const paintGeom = mergeGeometries([sideGeom, shoulderGeom, rearFlange, lipGeom, fenderNoseGeometry(side)])
@@ -808,12 +809,12 @@ function buildQuarterSide(materials: CarMaterials, side: Side, id: PartId): Part
   return { id, objects: [g] }
 }
 
-const buildFenderLeft = (materials: CarMaterials): PartBuild => buildFenderSide(materials, -1, 'fenderLeft')
-const buildFenderRight = (materials: CarMaterials): PartBuild => buildFenderSide(materials, 1, 'fenderRight')
-const buildDoorLeft = (materials: CarMaterials): PartBuild => buildDoorSide(materials, -1, 'doorLeft')
-const buildDoorRight = (materials: CarMaterials): PartBuild => buildDoorSide(materials, 1, 'doorRight')
-const buildQuarterLeft = (materials: CarMaterials): PartBuild => buildQuarterSide(materials, -1, 'quarterLeft')
-const buildQuarterRight = (materials: CarMaterials): PartBuild => buildQuarterSide(materials, 1, 'quarterRight')
+const buildFenderLeft = (materials: CarMaterials): PartBuild => buildFenderSide(materials, 1, 'fenderLeft')
+const buildFenderRight = (materials: CarMaterials): PartBuild => buildFenderSide(materials, -1, 'fenderRight')
+const buildDoorLeft = (materials: CarMaterials): PartBuild => buildDoorSide(materials, 1, 'doorLeft')
+const buildDoorRight = (materials: CarMaterials): PartBuild => buildDoorSide(materials, -1, 'doorRight')
+const buildQuarterLeft = (materials: CarMaterials): PartBuild => buildQuarterSide(materials, 1, 'quarterLeft')
+const buildQuarterRight = (materials: CarMaterials): PartBuild => buildQuarterSide(materials, -1, 'quarterRight')
 
 // -------------------------------------------------------------------------------------------
 // Rear panel, front valance, rear valance.
@@ -879,19 +880,22 @@ function buildFrontValance(materials: CarMaterials): PartBuild {
       insideCircleXY(p, { x: TURN_SIGNAL_X, y: TURN_SIGNAL_Y, r: holeR }) ||
       insideCircleXY(p, { x: -TURN_SIGNAL_X, y: TURN_SIGNAL_Y, r: holeR }),
   )
-  // The turn signals that fill the cut-outs: a chrome bezel, an amber lens and a satin-black
-  // backing behind it, so the lens reads as a lamp instead of a window onto the suspension.
-  const zSignal = skinZ(TURN_SIGNAL_X, TURN_SIGNAL_Y)
+  // The turn signals that fill the cut-outs: an amber lens in a thin chrome bezel, over a dark
+  // backing so it reads as a lamp instead of a window onto the suspension.
   const signalParts: THREE.BufferGeometry[] = []
   const backingParts: THREE.BufferGeometry[] = []
   const bezelParts: THREE.BufferGeometry[] = []
   for (const side of [1, -1] as const) {
     const x = TURN_SIGNAL_X * side
-    signalParts.push(circlePatch(x, TURN_SIGNAL_Y, zSignal + TURN_SIGNAL_LENS_STANDOFF, holeR + 0.7, 1))
-    backingParts.push(circlePatch(x, TURN_SIGNAL_Y, zSignal - TURN_SIGNAL_BACKING_INSET, holeR + 1.8, 1))
-    const bezel = new THREE.RingGeometry(holeR + 0.6, holeR + TURN_SIGNAL_BEZEL_WIDTH, 24)
-    bezel.translate(x, TURN_SIGNAL_Y, zSignal + TURN_SIGNAL_LENS_STANDOFF + 0.05)
-    bezelParts.push(bezel)
+    const y = TURN_SIGNAL_Y
+    const at = new THREE.Vector3(x, y, skinZ(x, y))
+    const facing = new THREE.Vector3(skinZ(x - 0.5, y) - skinZ(x + 0.5, y), skinZ(x, y - 0.5) - skinZ(x, y + 0.5), 1).normalize()
+    const place = (geometry: THREE.BufferGeometry, proud: number) => geometry
+      .applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), facing))
+      .translate(at.x + facing.x * proud, at.y + facing.y * proud, at.z + facing.z * proud)
+    signalParts.push(place(new THREE.SphereGeometry(4, 24, 8, 0, Math.PI * 2, 0, Math.asin(TURN_SIGNAL_LENS_RADIUS / 4)).rotateX(Math.PI / 2).translate(0, 0, -3.55), 0.15))
+    backingParts.push(place(new THREE.CircleGeometry(TURN_SIGNAL_HOLE_RADIUS + 1, 20), -0.6))
+    bezelParts.push(place(new THREE.TorusGeometry(TURN_SIGNAL_LENS_RADIUS, TURN_SIGNAL_BEZEL_RADIUS, 8, 32), 0.15))
   }
   const g = new THREE.Group()
   g.add(
@@ -904,8 +908,8 @@ function buildFrontValance(materials: CarMaterials): PartBuild {
     const t = i / 6
     return Array.from({ length: 33 }, (_, j) => {
       const u = j / 16 - 1
-      return new THREE.Vector3((32 + 1.8 * t) * u, 12 - 2.8 * t + 1.2 * u * u,
-        NOSE_Z - 6 + 8 * t - 3 * u * u)
+      return new THREE.Vector3((29.5 + 1.2 * t) * u, 11.6 - 2.3 * t + 0.8 * u * u,
+        NOSE_Z - 5.5 + 4.6 * t - 3.4 * u * u)
     })
   })
   const chin = mesh(loft(chinRows), materials.satinBlack)
@@ -916,19 +920,26 @@ function buildFrontValance(materials: CarMaterials): PartBuild {
   return { id: 'frontValance', objects: [g] }
 }
 
+/** How far the rear valance curves forward at `x`, to meet the rounded ends of the quarters. */
+export function rearValanceBow(x: number): number {
+  return 0.5 * (x / TAIL_PANEL_HALF_WIDTH) ** 2
+}
+
 function buildRearValance(materials: CarMaterials): PartBuild {
   const XSEG = 22
   const YSEG = 10
-  const yLow = ROCKER_TOP_Y - 3.5 // rocker bottom is not exported for the valance; close enough
+  const yLow = ROCKER_BOTTOM_Y + 0.6
   const yHigh = TAIL_BOTTOM_Y - PANEL_GAP
   const halfWidth = TAIL_PANEL_HALF_WIDTH - 0.3
   const rows: THREE.Vector3[][] = []
   for (let i = 0; i <= YSEG; i++) {
     const y = yLow + (yHigh - yLow) * (i / YSEG)
+    const tuck = 2.2 * (1 - i / YSEG) ** 2 // the lower edge rolls under, toward the exhaust
     const row: THREE.Vector3[] = []
     for (let j = 0; j <= XSEG; j++) {
       const u = (j / XSEG) * 2 - 1
-      row.push(new THREE.Vector3(halfWidth * u, y, TAIL_Z - PANEL_GAP + 2 * u * u))
+      const rise = 3.6 * u ** 6 * (1 - i / YSEG)
+      row.push(new THREE.Vector3(halfWidth * u, y + rise, TAIL_Z - PANEL_GAP + rearValanceBow(halfWidth * u) + tuck))
     }
     rows.push(row)
   }
@@ -1044,7 +1055,7 @@ function buildQuarterGlassSide(materials: CarMaterials, side: Side): THREE.Group
     for (let j = 0; j <= COLSEG; j++) {
       const y = yLow + (yHigh - yLow) * (j / COLSEG)
       const tFull = (y - s.belt[1]) / (gh.top[1] - s.belt[1])
-      const x = s.belt[0] + (gh.top[0] - s.belt[0]) * tFull + 0.9 * Math.sin(Math.PI * tFull) + 0.12
+      const x = sailHalfWidth(s.belt[0], gh.top[0], tFull) + 0.12
       row.push(new THREE.Vector3(x * side, y, z))
     }
     rows.push(row)

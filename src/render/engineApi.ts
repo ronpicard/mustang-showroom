@@ -34,6 +34,11 @@ export interface EngineSnapshot {
   headlights: boolean
   engineRunning: boolean
   turntable: boolean
+  view: CameraPreset | 'custom' | 'part'
+  /** The camera is on its way to a view. */
+  moving: boolean
+  /** Rendering cost step, 0 (best) to 3. */
+  quality: number
 }
 
 export interface EngineApi {
@@ -54,12 +59,14 @@ export interface EngineApi {
   setHeadlights(on: boolean): void
   /** The engine shakes on its mounts and the exhaust tips shimmer; the shell plays the sound. */
   setEngineRunning(on: boolean): void
+  /** How far the pedal is down, 0 to 1: the running engine shakes harder. */
+  setThrottle(amount: number): void
+  /** Views, panels and the exploded view change almost at once instead of gliding. */
+  setReducedMotion(on: boolean): void
   /** Keeps the car clear of the part of the canvas the UI covers. */
   setViewInsets(insets: ViewInsets): void
-  /** Freezes the clocks. The scene keeps rendering. */
+  /** Stops the clock and the drawing, for a hidden tab. */
   setPaused(paused: boolean): void
-  /** Re-reads the canvas size. The engine also observes its canvas, so this is rarely needed. */
-  resize(): void
   getSnapshot(): EngineSnapshot
   dispose(): void
 }

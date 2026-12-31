@@ -5,6 +5,8 @@ import { createEngine } from '../render/Engine.ts'
 interface GameCanvasProps {
   events: EngineEvents
   onReady: (api: EngineApi | null) => void
+  /** The browser could not give us a WebGL context. */
+  onError: () => void
 }
 
 /**
@@ -17,7 +19,7 @@ interface GameCanvasProps {
  * versions of the callbacks, even though the engine itself is never recreated when the parent
  * re-renders with a new `events` object.
  */
-export default function GameCanvas({ events, onReady }: GameCanvasProps) {
+export default function GameCanvas({ events, onReady, onError }: GameCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const eventsRef = useRef(events)
   eventsRef.current = events
@@ -34,7 +36,14 @@ export default function GameCanvas({ events, onReady }: GameCanvasProps) {
       onReady: () => eventsRef.current.onReady(),
     }
 
-    const api = createEngine(canvas, stableEvents)
+    let api: EngineApi
+    try {
+      api = createEngine(canvas, stableEvents)
+    } catch (error) {
+      console.error('The 3D engine could not start', error)
+      onError()
+      return
+    }
     onReady(api)
 
     return () => {
@@ -45,5 +54,5 @@ export default function GameCanvas({ events, onReady }: GameCanvasProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  return <canvas ref={canvasRef} className="game-canvas" aria-label="Mustang Showroom 3D car" />
+  return <canvas ref={canvasRef} className="game-canvas" role="img" aria-label="A 1969 Ford Mustang fastback in a studio. Drag to look round it." />
 }

@@ -42,14 +42,14 @@ test('raised white letters ring the outboard sidewall of every tyre', () => {
       assert.ok(Math.abs(box.min[axis] - centre[axis]) <= TIRE_RADIUS, `${id} lettering ${axis} min falls outside the tyre's radius`)
       assert.ok(Math.abs(box.max[axis] - centre[axis]) <= TIRE_RADIUS, `${id} lettering ${axis} max falls outside the tyre's radius`)
     }
-    if (id.endsWith('Left')) {
+    if (id.endsWith('Right')) {
       assert.ok(box.min.x < centre.x - 2, `${id} lettering should sit outboard (toward -X) of the wheel centre`)
     } else {
       assert.ok(box.max.x > centre.x + 2, `${id} lettering should sit outboard (toward +X) of the wheel centre`)
     }
     assert.ok(box.max.x - box.min.x < 1.5, `${id} lettering x extent ${(box.max.x - box.min.x).toFixed(2)} is too wide`)
     // The band is single-sided, so its normals must face outboard or the front-face cull hides it.
-    const outboard = id.endsWith('Left') ? -1 : 1
+    const outboard = id.endsWith('Left') ? 1 : -1
     const normals = (lettering as THREE.Mesh).geometry.getAttribute('normal')
     const normalMatrix = new THREE.Matrix3().getNormalMatrix(lettering!.matrixWorld)
     let facingOut = 0

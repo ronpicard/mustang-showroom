@@ -6,9 +6,9 @@ import type { CarMaterials } from './carMaterials.ts'
  * What every builder under `src/render/car*.ts` returns for one catalogue part.
  *
  * Each object is positioned in car space (see `src/car/types.ts`: inches, +Y up, +Z nose,
- * +X passenger side, origin on the ground between the axles) with its own transform already
+ * +X driver side, origin on the ground between the axles) with its own transform already
  * applied, so the assembly can add it straight to the car group. A part listed in
- * `MIRRORED_PARTS` returns two objects, the left-hand one first (x < 0), each built as a
+ * `MIRRORED_PARTS` returns two objects, the passenger's one first (x < 0), each built as a
  * separate object so it can explode outward on its own side. Every other part returns one.
  *
  * Objects must not share geometry or materials with another part in a way that would make a

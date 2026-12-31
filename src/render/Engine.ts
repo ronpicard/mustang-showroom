@@ -1,9 +1,7 @@
 /**
- * Builds the three.js scene, camera, renderer and simulation loop for the showroom canvas.
- * Everything created here (geometries, materials, textures, render targets, the renderer, the
- * composer, the DOM listeners) is disposed by `dispose()`. Mirrors the structure of
- * `roulette-royale/src/render/Engine.ts`: renderer/composer setup, a GTAO ambient occlusion pass,
- * quality steps that only step down, a ResizeObserver, and a scene-capture environment map.
+ * The showroom's renderer, camera and clock. Everything created here (geometries, materials,
+ * textures, render targets, DOM listeners) is disposed by `dispose()`. The camera's arithmetic
+ * lives in `cameraMath.ts`, the studio in `showroom.ts` and the car in `carAssembly.ts`.
  */
 
 import * as THREE from 'three'
@@ -11,6 +9,7 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js'
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js'
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 
@@ -19,15 +18,11 @@ import { HINGED_PARTS } from '../car/types.ts'
 import { PART_IDS, partById } from '../car/parts.ts'
 import { paintById } from '../car/paints.ts'
 import { partEmphasisFor, type PartEmphasis } from './partEmphasis.ts'
-import { approach, clamp01, easeInOut } from '../car/explode.ts'
+import { approach, clamp01 } from '../car/explode.ts'
 import {
-  BUMPER_HALF_WIDTH,
-  FRONT_BUMPER_Z,
   HEADLIGHT_OUTER_X,
   HEADLIGHT_OUTER_Z,
   HEADLIGHT_Y,
-  OVERALL_HEIGHT,
-  REAR_BUMPER_Z,
   TAILLIGHT_CENTER_X,
   TAILLIGHT_Y,
   TAILLIGHT_Z,
@@ -35,245 +30,125 @@ import {
 } from '../car/dimensions.ts'
 import type { EngineApi, EngineEvents, EngineSnapshot, ViewInsets } from './engineApi.ts'
 import { createCarAssembly } from './carAssembly.ts'
-import { createShowroom, orbitDistanceInsideWalls } from './showroom.ts'
+import { createShowroom } from './showroom.ts'
+import { fovForAspect, isWholeCarView, moveSeconds, partPose, poseBetween, presetPose, type CameraPose, type ViewFrame } from './cameraMath.ts'
 import { CATCH_FLARE_SECONDS, STARTER_CRANK_SECONDS } from '../engineSound.ts'
 
 // -------------------------------------------------------------------------------------------
-// Renderer / post-processing look
+// Rendering cost
 // -------------------------------------------------------------------------------------------
 
-const BACKGROUND_COLOR = 0x08080a
-const TONE_MAPPING_EXPOSURE = 1.0
-const ENVIRONMENT_INTENSITY = 0.75
-/** Sigma for the environment map's PMREM blur: a soft, wide light source, not a mirror. */
-const ENVIRONMENT_SIGMA = 0.02
 /**
- * The studio dome the car's reflections come from: a photographer's sky rather than the dark
- * showroom. Real car photographs read as real because the paint carries a bright, continuous
- * overhead source that fades to a lighter band at the horizon and dark ground below, which is
- * what draws the highlight line along the fender tops and the soft gradient down the doors.
- * These are linear radiance values (above 1 is fine in the half-float PMREM) by elevation.
- */
-const STUDIO_DOME_STOPS: readonly { elevation: number; color: readonly [number, number, number] }[] = [
-  { elevation: -1.0, color: [0.02, 0.02, 0.022] },
-  { elevation: -0.08, color: [0.05, 0.05, 0.055] },
-  { elevation: 0.0, color: [0.32, 0.33, 0.36] },
-  { elevation: 0.12, color: [0.55, 0.56, 0.6] },
-  { elevation: 0.35, color: [0.72, 0.74, 0.8] },
-  { elevation: 0.7, color: [1.15, 1.16, 1.2] },
-  { elevation: 1.0, color: [1.5, 1.5, 1.52] },
-]
-/** MSAA samples on the post-processing target; 0 would alias every edge of the car. */
-const COMPOSER_MSAA_SAMPLES = 4
-const BLOOM_STRENGTH = 0.045
-const BLOOM_RADIUS = 0.3
-const BLOOM_THRESHOLD = 2.8
-
-/**
- * Rendering cost steps, best first. The engine starts at the first step a device can likely
- * hold and only ever steps down, when frames stay slow, so it never flip-flops mid-session.
+ * Best first. The engine starts at a step the device can likely hold and only ever steps down,
+ * when frames stay slow, so it never flip-flops mid-session. Without `post` the scene is drawn
+ * straight to the canvas, whose own multisampling is far cheaper on a phone.
  */
 const QUALITY_STEPS: readonly {
   pixelRatio: number
-  bloom: boolean
+  post: boolean
   shadowMapSize: number
-  reflections: boolean
-  ao: boolean
+  reflectionSize: number
 }[] = [
-  { pixelRatio: 2, bloom: true, shadowMapSize: 2048, reflections: true, ao: true },
-  { pixelRatio: 1.5, bloom: true, shadowMapSize: 2048, reflections: true, ao: true },
-  { pixelRatio: 1, bloom: true, shadowMapSize: 1024, reflections: true, ao: false },
-  { pixelRatio: 1, bloom: false, shadowMapSize: 1024, reflections: false, ao: false },
+  { pixelRatio: 2, post: true, shadowMapSize: 2048, reflectionSize: 1024 },
+  { pixelRatio: 2, post: false, shadowMapSize: 2048, reflectionSize: 768 },
+  { pixelRatio: 1.5, post: false, shadowMapSize: 1024, reflectionSize: 512 },
+  { pixelRatio: 1, post: false, shadowMapSize: 1024, reflectionSize: 0 },
 ]
-/** GTAO sample radius, in inches; the scene is modelled in inches and the car is ~71 in wide. */
-const AO_RADIUS = 8
-/** GTAO falloff exponent on sample distance; 1 keeps the default linear falloff. */
-const AO_DISTANCE_EXPONENT = 1
-/** GTAO thickness heuristic for thin occluders (in world units). */
-const AO_THICKNESS = 1
-/** GTAO world-space sample radius scale. */
-const AO_SCALE = 1
-/** GTAO samples per pixel; higher is smoother but costs more per frame. */
-const AO_SAMPLES = 16
-/** How strongly the denoised AO term darkens the beauty pass, 0-1. */
-const AO_BLEND_INTENSITY = 0.85
 /** Touch screens are dense and their GPUs are usually weaker, so they start one step down. */
 const TOUCH_START_QUALITY = 1
-/** A frame slower than this (about 26 fps) counts toward stepping down. */
-const SLOW_FRAME_SECONDS = 1 / 38
-const SLOW_FRAMES_TO_STEP_DOWN = 90
+const SLOW_FRAME_SECONDS = 1 / 42
+const SLOW_FRAMES_TO_STEP_DOWN = 60
 /** Frames to ignore right after a step change, so the settling frame itself is not counted. */
-const QUALITY_SETTLE_FRAMES = 60
+const QUALITY_SETTLE_FRAMES = 45
 /** Frames slower than this are treated as a stall, not real simulated time. */
 const MAX_FRAME_SECONDS = 1 / 20
+/** How far the lowest part hangs above the floor when the car is fully exploded, inches. */
+const EXPLODE_FLOOR_CLEARANCE = 4
+/** A still scene is drawn for this many more frames, then left alone until something moves. */
+const IDLE_FRAMES = 4
+
+const EXPOSURE = 1.08
+const COMPOSER_MSAA_SAMPLES = 4
+const BLOOM_STRENGTH = 0.11
+const BLOOM_RADIUS = 0.55
+const BLOOM_THRESHOLD = 1.6
+const AO_BLEND_INTENSITY = 0.7
+/** Sampling radius in inches: enough for panel gaps, the cabin and the engine bay. */
+const AO_RADIUS = 7
 
 // -------------------------------------------------------------------------------------------
-// Camera
+// Camera and motion
 // -------------------------------------------------------------------------------------------
 
-const CAMERA_FOV_DEGREES = 35
-/** Portrait screens open the vertical field of view so the car still fits across a phone. */
-const CAMERA_FOV_PORTRAIT_DEGREES = 55
-
-function fovFor(aspect: number): number {
-  return aspect < 1 ? CAMERA_FOV_PORTRAIT_DEGREES : CAMERA_FOV_DEGREES
-}
-const CAMERA_NEAR = 2
-const CAMERA_FAR = 3000
-
-const CONTROLS_MIN_DISTANCE = 30
-const CONTROLS_MAX_DISTANCE = 520
-const CONTROLS_DAMPING_FACTOR = 0.08
+const CAMERA_NEAR = 4
+const CAMERA_FAR = 6000
+const CONTROLS_MIN_DISTANCE = 26
+/** Zooming out stops this far beyond the showcase's own distance. */
+const ZOOM_OUT_ALLOWANCE = 1.35
 /** Never lets the camera dip under the floor. */
-const CONTROLS_MAX_POLAR_ANGLE = 1.62
-const CONTROLS_MIN_POLAR_ANGLE = 0.15
-const CONTROLS_ROTATE_SPEED = 0.6
-const CONTROLS_ZOOM_SPEED = 0.8
-
-const PRESET_TWEEN_SECONDS = 0.9
-/** Binary-search iterations for the camera-fit distance; each halves the search interval. */
-const FIT_ITERATIONS = 24
-/** `showcase`'s auto-fit distance is pulled back this much further, so the car has some air. */
-const SHOWCASE_FIT_MARGIN = 1.22
+const CONTROLS_MAX_POLAR_ANGLE = 1.55
+const CONTROLS_MIN_POLAR_ANGLE = 0.06
 const DEFAULT_FOCUS_DIRECTION: Vec3 = [-0.66, 0.4, 0.64]
-const DEFAULT_FOCUS_DISTANCE_FACTOR = 2.2
-/** `focusPart`'s fit and search-distance bounds: the part's bounding sphere fills about this much of the smaller free-rect dimension. */
-const FOCUS_FILL_FRACTION = 0.55
-const FOCUS_MIN_DISTANCE = 40
-const FOCUS_MAX_DISTANCE = 400
-/** The camera never dips below this height, even when focusing a low part like a wheel. */
-const MIN_EYE_Y = 4
+/** Rate (per second) at which the picture slides when a panel opens or closes. */
+const INSET_APPROACH_RATE = 9
+/** Re-fits this soon after the page opens snap rather than glide. */
+const BOOT_SNAP_MS = 1200
 
-const UP_AXIS: Vec3 = [0, 1, 0]
-
-const SHOWCASE_EYE: Vec3 = [-190, 82, 250]
-const SHOWCASE_TARGET: Vec3 = [0, 22, -6]
-
-interface PresetView {
-  eye: Vec3
-  target: Vec3
-}
-
-/** Fixed presets (car space); `showcase` is handled separately because it auto-fits the car. */
-const PRESET_VIEWS: Record<Exclude<CameraPreset, 'showcase'>, PresetView> = {
-  front: { eye: [0, 40, 300], target: [0, 24, 0] },
-  rear: { eye: [0, 45, -300], target: [0, 26, 0] },
-  rearThreeQuarter: { eye: [-200, 70, -230], target: [0, 24, 0] },
-  side: { eye: [-330, 45, 0], target: [0, 24, 0] },
-  top: { eye: [-40, 330, 10], target: [0, 10, 0] },
-  engine: { eye: [-70, 105, 120], target: [0, 30, 60] },
-  interior: { eye: [40, 41, 2], target: [-12, 30, 14] },
-  wheel: { eye: [-110, 24, 90], target: [-29, 13, 54] },
-}
-
-/**
- * Points used to auto-fit the `showcase` preset: the 8 corners of the car's overall box, swept
- * through a full turntable revolution in 15° steps. The turntable keeps turning in `showcase`,
- * so the fit has to hold at every angle, not just the one the camera was placed at.
- */
-const CAR_FIT_SWEEP_STEPS = 24
-/** Showcase refits caused by inset changes this soon after boot snap rather than tween. */
-const BOOT_SNAP_MS = 1500
-const CAR_FIT_CORNERS: readonly Vec3[] = (() => {
-  const corners: Vec3[] = []
-  for (let step = 0; step < CAR_FIT_SWEEP_STEPS; step++) {
-    const angle = (step / CAR_FIT_SWEEP_STEPS) * Math.PI * 2
-    const cos = Math.cos(angle)
-    const sin = Math.sin(angle)
-    for (const x of [-BUMPER_HALF_WIDTH, BUMPER_HALF_WIDTH]) {
-      for (const z of [FRONT_BUMPER_Z, REAR_BUMPER_Z]) {
-        const rx = x * cos + z * sin
-        const rz = -x * sin + z * cos
-        corners.push([rx, 0, rz], [rx, OVERALL_HEIGHT, rz])
-      }
-    }
-  }
-  return corners
-})()
-
-// -------------------------------------------------------------------------------------------
-// Turntable, explode, hinges
-// -------------------------------------------------------------------------------------------
-
-const TURNTABLE_SPIN_RATE = 0.12
-/** Exponential approach rate (per second) the smoothed explode amount eases toward its target. */
+const TURNTABLE_SPIN_RATE = 0.14
+const TURNTABLE_APPROACH_RATE = 3.5
 const EXPLODE_APPROACH_RATE = 6
-/** Exponential approach rate (per second) each hinge's openness eases toward 0 or 1. */
 const HINGE_APPROACH_RATE = 5
+/** With reduced motion, changes land almost at once. */
+const REDUCED_MOTION_RATE = 60
+
+const PICK_MAX_DRAG_PX = 7
+const PICK_MAX_DURATION_MS = 450
 
 // -------------------------------------------------------------------------------------------
-// Picking and highlights
+// Highlights and lamps
 // -------------------------------------------------------------------------------------------
-
-const PICK_MAX_DRAG_PX = 6
-const PICK_MAX_DURATION_MS = 400
 
 type HighlightKind = 'hover' | 'selected'
 const HIGHLIGHT_CONFIG: Record<HighlightKind, { color: number; intensity: number }> = {
-  hover: { color: 0x2f5aa8, intensity: 0.15 },
-  selected: { color: 0xffb35c, intensity: 0.2 },
+  hover: { color: 0xff8a3c, intensity: 0.1 },
+  selected: { color: 0xff9a4d, intensity: 0.12 },
 }
 /** While a part is selected, every other part is drawn this faint so the selection stands out. */
-const GHOST_OPACITY = 0.06
-/**
- * Ghosted parts keep only this much of their reflections and gloss: at full strength the chrome,
- * clearcoat and light-panel highlights still sparkle through the faint shell as the turntable
- * turns, which draws the eye away from the selected part.
- */
-const GHOST_REFLECTION = 0.3
+const GHOST_OPACITY = 0.07
+/** Ghosts keep only this much of their reflections, or chrome would sparkle through the shell. */
+const GHOST_REFLECTION = 0.25
 const GHOST_MIN_ROUGHNESS = 0.55
 
-// -------------------------------------------------------------------------------------------
-// Headlights and taillights
-// -------------------------------------------------------------------------------------------
-
-const HEADLIGHT_COLOR = 0xfff1cc
-/** Candela-scale intensity: tuned to show two pools on the floor and wall ahead of the car under
- * the engine's ACES tone mapping at exposure 1.0. Revisit alongside the showroom's own lights. */
-const HEADLIGHT_INTENSITY = 9000
-/** Engine-bay shake multipliers (1 = the running rattle) while cranking, at the catch, and dying on shutdown. */
-const ENGINE_SHAKE_CRANK = 0.55
-const ENGINE_SHAKE_CATCH = 2.6
-/** The catch shudder settles over this fraction of the audio's flare. */
-const ENGINE_SHAKE_SETTLE_FRACTION = 0.4
-const ENGINE_SHAKE_STOP = 1.8
-const ENGINE_SHAKE_STOP_SECONDS = 0.9
-const HEADLIGHT_ANGLE = 0.42
-const HEADLIGHT_PENUMBRA = 0.5
+const HEADLIGHT_COLOR = 0xfff0d2
+const HEADLIGHT_INTENSITY = 5200
+const HEADLIGHT_ANGLE = 0.4
+const HEADLIGHT_PENUMBRA = 0.85
 const HEADLIGHT_DECAY = 1.5
 /** How far ahead of the lamp the aim target sits. */
 const HEADLIGHT_THROW = 220
 const TAILLIGHT_COLOR = 0xff2a2a
-const TAILLIGHT_INTENSITY = 18
-const TAILLIGHT_DECAY = 2
+const TAILLIGHT_INTENSITY = 900
+const TAILLIGHT_REACH = 90
 
-// -------------------------------------------------------------------------------------------
-// Engine
-// -------------------------------------------------------------------------------------------
+/** Engine-bay shake (1 = the running rattle) while cranking, at the catch, and dying on shutdown. */
+const ENGINE_SHAKE_CRANK = 0.55
+const ENGINE_SHAKE_CATCH = 2.6
+const ENGINE_SHAKE_SETTLE_FRACTION = 0.4
+const ENGINE_SHAKE_STOP = 1.8
+const ENGINE_SHAKE_STOP_SECONDS = 0.9
 
 /**
- * Builds and runs the whole showroom on `canvas`, reporting hover/pick/camera/sound/ready events
- * back through `events`.
+ * A light's glint in chrome is thousands of times brighter than the paint beside it, and the bloom
+ * would spread that over half the picture. Capping it leaves a glint that still reads as white.
  */
-/** The studio dome as a big inward-facing sphere with `STUDIO_DOME_STOPS` painted by elevation. */
-function studioDomeGeometry(): THREE.BufferGeometry {
-  const geometry = new THREE.SphereGeometry(2000, 48, 32)
-  const positions = geometry.getAttribute('position')
-  const colors = new Float32Array(positions.count * 3)
-  const stops = STUDIO_DOME_STOPS
-  for (let i = 0; i < positions.count; i++) {
-    const elevation = positions.getY(i) / 2000
-    let k = 0
-    while (k < stops.length - 2 && elevation > stops[k + 1]!.elevation) k++
-    const a = stops[k]!
-    const b = stops[k + 1]!
-    const t = THREE.MathUtils.clamp((elevation - a.elevation) / (b.elevation - a.elevation), 0, 1)
-    const smooth = t * t * (3 - 2 * t)
-    for (let c = 0; c < 3; c++) colors[i * 3 + c] = a.color[c]! + (b.color[c]! - a.color[c]!) * smooth
-  }
-  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3))
-  return geometry
+const HIGHLIGHT_LIMIT_SHADER = {
+  name: 'HighlightLimit',
+  uniforms: { tDiffuse: { value: null } },
+  vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: 'uniform sampler2D tDiffuse; varying vec2 vUv; void main() { gl_FragColor = min(texture2D(tDiffuse, vUv), vec4(3.0)); }',
 }
+
+const Y_AXIS = new THREE.Vector3(0, 1, 0)
 
 export function createEngine(canvas: HTMLCanvasElement, events: EngineEvents): EngineApi {
   // --- Renderer / scene ------------------------------------------------------------------------
@@ -287,129 +162,98 @@ export function createEngine(canvas: HTMLCanvasElement, events: EngineEvents): E
     : requestedQuality === 'low' ? QUALITY_STEPS.length - 1
     : touchDevice ? TOUCH_START_QUALITY
     : 0
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, QUALITY_STEPS[qualityStep]!.pixelRatio))
   renderer.toneMapping = THREE.ACESFilmicToneMapping
-  renderer.toneMappingExposure = TONE_MAPPING_EXPOSURE
+  renderer.toneMappingExposure = EXPOSURE
   renderer.outputColorSpace = THREE.SRGBColorSpace
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = THREE.PCFShadowMap
 
   const scene = new THREE.Scene()
-  scene.background = new THREE.Color(BACKGROUND_COLOR)
-
   const showroom = createShowroom()
-
-  // --- Environment map: capture the showroom's own light panels, not a studio HDRI -------------
-
-  const pmremGenerator = new THREE.PMREMGenerator(renderer)
-  const captureScene = new THREE.Scene()
-  captureScene.background = new THREE.Color(BACKGROUND_COLOR)
-  const captureBackdropGeometry = studioDomeGeometry()
-  const captureBackdropMaterial = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide })
-  const captureBackdrop = new THREE.Mesh(captureBackdropGeometry, captureBackdropMaterial)
-  captureScene.add(captureBackdrop)
-  captureScene.add(showroom.environmentGroup) // reparents out of showroom.group for the capture
-  const environmentTarget = pmremGenerator.fromScene(captureScene, ENVIRONMENT_SIGMA)
+  const environmentTarget = showroom.captureEnvironment(renderer, touchDevice ? 256 : 512)
   scene.environment = environmentTarget.texture
-  scene.environmentIntensity = ENVIRONMENT_INTENSITY
-  showroom.group.add(showroom.environmentGroup) // reparent back; it renders normally from here on
-  captureBackdropGeometry.dispose()
-  captureBackdropMaterial.dispose()
-  pmremGenerator.dispose()
-
   scene.add(showroom.group)
 
   const assembly = createCarAssembly()
   assembly.group.position.set(0, TURNTABLE_HEIGHT, 0)
+  // Set on each material, not just the scene: `envMapIntensity` only applies to a material's own map.
+  assembly.group.traverse((object) => {
+    if (object instanceof THREE.Mesh && object.material instanceof THREE.MeshStandardMaterial) object.material.envMap = environmentTarget.texture
+  })
   showroom.turntable.add(assembly.group)
-  showroom.hideFromReflections(assembly.group)
 
   // --- Camera and controls ---------------------------------------------------------------------
 
-  const camera = new THREE.PerspectiveCamera(CAMERA_FOV_DEGREES, 1, CAMERA_NEAR, CAMERA_FAR)
-  const orbitDirectionScratch = new THREE.Vector3()
+  const camera = new THREE.PerspectiveCamera(30, 1, CAMERA_NEAR, CAMERA_FAR)
   const controls = new OrbitControls(camera, canvas)
   controls.enableDamping = true
-  controls.dampingFactor = CONTROLS_DAMPING_FACTOR
+  controls.dampingFactor = 0.07
   controls.enablePan = false
   controls.minDistance = CONTROLS_MIN_DISTANCE
-  controls.maxDistance = CONTROLS_MAX_DISTANCE
   controls.maxPolarAngle = CONTROLS_MAX_POLAR_ANGLE
   controls.minPolarAngle = CONTROLS_MIN_POLAR_ANGLE
-  controls.rotateSpeed = CONTROLS_ROTATE_SPEED
-  controls.zoomSpeed = CONTROLS_ZOOM_SPEED
+  controls.rotateSpeed = 0.6
+  controls.zoomSpeed = 0.9
   controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN }
 
   // --- Post-processing --------------------------------------------------------------------------
 
-  // A multisampled target keeps the edges anti-aliased through the bloom pass (a plain composer
-  // target would drop the canvas's own MSAA); half floats keep the bloom's HDR headroom.
-  const composerTarget = new THREE.WebGLRenderTarget(1, 1, { samples: COMPOSER_MSAA_SAMPLES, type: THREE.HalfFloatType })
-  const composer = new EffectComposer(renderer, composerTarget)
-  const renderPass = new RenderPass(scene, camera)
-  const gtaoPass = new GTAOPass(scene, camera, 1, 1)
-  gtaoPass.updateGtaoMaterial({
-    radius: AO_RADIUS,
-    distanceExponent: AO_DISTANCE_EXPONENT,
-    thickness: AO_THICKNESS,
-    scale: AO_SCALE,
-    samples: AO_SAMPLES,
-    distanceFallOff: 1,
-    screenSpaceRadius: false,
+  // Multisampled, or the edges would alias; half floats keep the lamps' brightness for the bloom.
+  let composer: EffectComposer | null = null
+  function ensureComposer(): EffectComposer {
+    if (composer) return composer
+    const target = new THREE.WebGLRenderTarget(1, 1, { samples: COMPOSER_MSAA_SAMPLES, type: THREE.HalfFloatType })
+    composer = new EffectComposer(renderer, target)
+    const occlusion = new GTAOPass(scene, camera, 1, 1)
+    occlusion.updateGtaoMaterial({
+      radius: AO_RADIUS, distanceExponent: 1, thickness: 1, scale: 1, samples: 16, distanceFallOff: 1, screenSpaceRadius: false,
+    })
+    occlusion.blendIntensity = AO_BLEND_INTENSITY
+    composer.addPass(new RenderPass(scene, camera))
+    composer.addPass(occlusion)
+    composer.addPass(new ShaderPass(HIGHLIGHT_LIMIT_SHADER))
+    composer.addPass(new UnrealBloomPass(new THREE.Vector2(1, 1), BLOOM_STRENGTH, BLOOM_RADIUS, BLOOM_THRESHOLD))
+    composer.addPass(new OutputPass())
+    return composer
+  }
+  function disposeComposer(): void {
+    if (!composer) return
+    composer.passes.forEach((pass) => pass.dispose())
+    composer.dispose()
+    composer = null
+  }
+
+  // --- Lamps: parented to the car, not to any part, so they never explode ----------------------
+
+  const headlamps = [-1, 1].map((side) => {
+    const lamp = new THREE.SpotLight(HEADLIGHT_COLOR, HEADLIGHT_INTENSITY, 0, HEADLIGHT_ANGLE, HEADLIGHT_PENUMBRA, HEADLIGHT_DECAY)
+    lamp.position.set(side * HEADLIGHT_OUTER_X, HEADLIGHT_Y, HEADLIGHT_OUTER_Z + 3)
+    lamp.target.position.set(side * (HEADLIGHT_OUTER_X + 6), HEADLIGHT_Y * 0.2, HEADLIGHT_OUTER_Z + HEADLIGHT_THROW)
+    assembly.group.add(lamp, lamp.target)
+    return lamp
   })
-  gtaoPass.blendIntensity = AO_BLEND_INTENSITY
-  gtaoPass.output = GTAOPass.OUTPUT.Default
-  gtaoPass.enabled = QUALITY_STEPS[qualityStep]!.ao
-  const bloomPass = new UnrealBloomPass(new THREE.Vector2(1, 1), BLOOM_STRENGTH, BLOOM_RADIUS, BLOOM_THRESHOLD)
-  const outputPass = new OutputPass()
-  bloomPass.enabled = QUALITY_STEPS[qualityStep]!.bloom
-  composer.addPass(renderPass)
-  composer.addPass(gtaoPass)
-  composer.addPass(bloomPass)
-  composer.addPass(outputPass)
-
-  // --- Headlights and taillights: parented to the car, not any part, so they never explode -----
-
-  const headlightLeft = new THREE.SpotLight(HEADLIGHT_COLOR, HEADLIGHT_INTENSITY)
-  headlightLeft.angle = HEADLIGHT_ANGLE
-  headlightLeft.penumbra = HEADLIGHT_PENUMBRA
-  headlightLeft.decay = HEADLIGHT_DECAY
-  headlightLeft.castShadow = false
-  headlightLeft.visible = false
-  headlightLeft.position.set(-HEADLIGHT_OUTER_X, HEADLIGHT_Y, HEADLIGHT_OUTER_Z)
-  headlightLeft.target.position.set(-HEADLIGHT_OUTER_X, HEADLIGHT_Y * 0.5, HEADLIGHT_OUTER_Z + HEADLIGHT_THROW)
-
-  const headlightRight = new THREE.SpotLight(HEADLIGHT_COLOR, HEADLIGHT_INTENSITY)
-  headlightRight.angle = HEADLIGHT_ANGLE
-  headlightRight.penumbra = HEADLIGHT_PENUMBRA
-  headlightRight.decay = HEADLIGHT_DECAY
-  headlightRight.castShadow = false
-  headlightRight.visible = false
-  headlightRight.position.set(HEADLIGHT_OUTER_X, HEADLIGHT_Y, HEADLIGHT_OUTER_Z)
-  headlightRight.target.position.set(HEADLIGHT_OUTER_X, HEADLIGHT_Y * 0.5, HEADLIGHT_OUTER_Z + HEADLIGHT_THROW)
-
-  const taillightLeft = new THREE.PointLight(TAILLIGHT_COLOR, TAILLIGHT_INTENSITY, 0, TAILLIGHT_DECAY)
-  taillightLeft.visible = false
-  taillightLeft.position.set(-TAILLIGHT_CENTER_X, TAILLIGHT_Y, TAILLIGHT_Z)
-
-  const taillightRight = new THREE.PointLight(TAILLIGHT_COLOR, TAILLIGHT_INTENSITY, 0, TAILLIGHT_DECAY)
-  taillightRight.visible = false
-  taillightRight.position.set(TAILLIGHT_CENTER_X, TAILLIGHT_Y, TAILLIGHT_Z)
-
-  assembly.group.add(
-    headlightLeft,
-    headlightLeft.target,
-    headlightRight,
-    headlightRight.target,
-    taillightLeft,
-    taillightRight,
-  )
+  const tailLamp = new THREE.PointLight(TAILLIGHT_COLOR, TAILLIGHT_INTENSITY, TAILLIGHT_REACH, 2)
+  tailLamp.position.set(0, TAILLIGHT_Y / 2, TAILLIGHT_Z - 2 * TAILLIGHT_CENTER_X)
+  assembly.group.add(tailLamp)
+  // Lamps stay in the scene and dim to nothing: hiding one would recompile every lit material.
+  const setLampIntensity = (on: boolean): void => {
+    for (const lamp of headlamps) lamp.intensity = on ? HEADLIGHT_INTENSITY : 0
+    tailLamp.intensity = on ? TAILLIGHT_INTENSITY : 0
+  }
+  setLampIntensity(false)
 
   // --- Emphasis: highlight and ghost variants cached per (material, kind), never mutating the
   // shared car materials. Which variant a part wears follows `partEmphasisFor`.
 
   const variantCache = new Map<string, { source: THREE.Material; kind: NonNullable<PartEmphasis>; variant: THREE.MeshStandardMaterial }>()
   const originalMaterials = new WeakMap<THREE.Mesh, THREE.Material | THREE.Material[]>()
+
+  /** Softens a ghost's reflections so it reads as a faint shell rather than a sparkle. */
+  function dullGhost(variant: THREE.MeshStandardMaterial, source: THREE.MeshStandardMaterial): void {
+    variant.envMapIntensity = source.envMapIntensity * GHOST_REFLECTION
+    variant.roughness = Math.max(source.roughness, GHOST_MIN_ROUGHNESS)
+    if (variant instanceof THREE.MeshPhysicalMaterial) variant.clearcoat = 0
+  }
 
   function variantOf(material: THREE.Material, kind: NonNullable<PartEmphasis>): THREE.Material {
     const key = `${material.uuid}:${kind}`
@@ -418,11 +262,15 @@ export function createEngine(canvas: HTMLCanvasElement, events: EngineEvents): E
     const variant = material.clone() as THREE.MeshStandardMaterial
     if (kind === 'ghost') {
       variant.transparent = true
+      variant.blending = THREE.NormalBlending
       variant.opacity = Math.min(material.opacity, GHOST_OPACITY)
       variant.depthWrite = false
       variant.emissiveIntensity = 0
       dullGhost(variant, material as THREE.MeshStandardMaterial)
     } else {
+      // `clone` leaves shader extensions behind, and the paint's flake is one.
+      variant.onBeforeCompile = material.onBeforeCompile
+      variant.customProgramCacheKey = material.customProgramCacheKey
       const config = HIGHLIGHT_CONFIG[kind]
       variant.emissive.set(config.color)
       variant.emissiveIntensity = config.intensity
@@ -432,15 +280,6 @@ export function createEngine(canvas: HTMLCanvasElement, events: EngineEvents): E
     return variant
   }
 
-  function variantsFor(
-    material: THREE.Material | THREE.Material[],
-    kind: NonNullable<PartEmphasis>,
-  ): THREE.Material | THREE.Material[] {
-    if (Array.isArray(material)) return material.map((entry) => variantOf(entry, kind))
-    return variantOf(material, kind)
-  }
-
-  /** Dresses `id`'s meshes for the current selection and hover. */
   function refreshPartEmphasis(id: PartId): void {
     const kind = partEmphasisFor(id, selectedId, hoveredId)
     assembly.forEachMesh(id, (mesh) => {
@@ -449,25 +288,13 @@ export function createEngine(canvas: HTMLCanvasElement, events: EngineEvents): E
         original = mesh.material
         originalMaterials.set(mesh, original)
       }
-      mesh.material = kind === null ? original : variantsFor(original, kind)
+      if (kind === null) mesh.material = original
+      else mesh.material = Array.isArray(original) ? original.map((entry) => variantOf(entry, kind)) : variantOf(original, kind)
     })
-  }
-
-  function refreshAllPartEmphasis(): void {
-    for (const id of PART_IDS) refreshPartEmphasis(id)
+    invalidate()
   }
 
   /** The paint changed on the shared material; the variants cloned from it follow. */
-  /** Softens a ghost variant's reflections so it reads as matte glass rather than a sparkle. */
-  function dullGhost(variant: THREE.MeshStandardMaterial, source: THREE.MeshStandardMaterial): void {
-    variant.envMapIntensity = source.envMapIntensity * GHOST_REFLECTION
-    variant.roughness = Math.max(source.roughness, GHOST_MIN_ROUGHNESS)
-    if (variant instanceof THREE.MeshPhysicalMaterial) {
-      variant.clearcoat = 0
-      variant.transmission = 0
-    }
-  }
-
   function refreshPaintVariants(): void {
     const paint = assembly.materials.paint
     for (const { source, kind, variant } of variantCache.values()) {
@@ -476,303 +303,286 @@ export function createEngine(canvas: HTMLCanvasElement, events: EngineEvents): E
       variant.metalness = paint.metalness
       variant.roughness = paint.roughness
       if (kind === 'ghost') dullGhost(variant, paint)
-      variant.needsUpdate = true
     }
   }
 
-  // --- Camera fit and preset tweening -----------------------------------------------------------
-
-  let insets: ViewInsets = { left: 0, top: 0, right: 0, bottom: 0 }
-  let aspect = 1
-
-  const probeCamera = new THREE.PerspectiveCamera(CAMERA_FOV_DEGREES, 1, CAMERA_NEAR, CAMERA_FAR)
-  const projectedScratch = new THREE.Vector3()
-  const eyeScratch = new THREE.Vector3()
-  const carFitCornerScratch = CAR_FIT_CORNERS.map(() => new THREE.Vector3())
-  const sphereFitPointScratch = [
-    new THREE.Vector3(),
-    new THREE.Vector3(),
-    new THREE.Vector3(),
-    new THREE.Vector3(),
-    new THREE.Vector3(),
-    new THREE.Vector3(),
-  ]
-  const boxScratch = new THREE.Box3()
-  const sphereScratch = new THREE.Sphere()
-
-  const controlsUpVector = new THREE.Vector3(UP_AXIS[0], UP_AXIS[1], UP_AXIS[2])
-
-  function carToWorld(point: Vec3, target: THREE.Vector3): THREE.Vector3 {
-    return target.set(point[0], point[1], point[2]).applyAxisAngle(controlsUpVector, showroom.turntable.rotation.y)
-  }
-
-  function freeFractions(): { freeX: number; freeY: number } {
-    const width = canvas.clientWidth || 1
-    const height = canvas.clientHeight || 1
-    const freeWidth = Math.max(1, width - insets.left - insets.right)
-    const freeHeight = Math.max(1, height - insets.top - insets.bottom)
-    return { freeX: freeWidth / width, freeY: freeHeight / height }
-  }
-
-  function pointsFitAt(eye: THREE.Vector3, target: THREE.Vector3, points: readonly THREE.Vector3[], limitX: number, limitY: number): boolean {
-    probeCamera.fov = fovFor(aspect)
-    probeCamera.aspect = aspect
-    probeCamera.near = CAMERA_NEAR
-    probeCamera.far = CAMERA_FAR
-    probeCamera.position.copy(eye)
-    probeCamera.up.set(0, 1, 0)
-    probeCamera.lookAt(target)
-    probeCamera.updateMatrixWorld(true)
-    probeCamera.updateProjectionMatrix()
-    return points.every((point) => {
-      projectedScratch.copy(point).project(probeCamera)
-      return Math.abs(projectedScratch.x) <= limitX && Math.abs(projectedScratch.y) <= limitY
-    })
-  }
-
-  /** Binary-searches the smallest distance along `direction` from `target` at which `points` all project within the limits. */
-  function fitDistance(
-    target: THREE.Vector3,
-    direction: THREE.Vector3,
-    points: readonly THREE.Vector3[],
-    limitX: number,
-    limitY: number,
-    minDistance: number,
-    maxDistance: number,
-  ): number {
-    function fitsAt(distance: number): boolean {
-      eyeScratch.copy(direction).multiplyScalar(distance).add(target)
-      return pointsFitAt(eyeScratch, target, points, limitX, limitY)
-    }
-    if (!fitsAt(maxDistance)) return maxDistance
-    let lo = minDistance
-    let hi = maxDistance
-    for (let i = 0; i < FIT_ITERATIONS; i++) {
-      const mid = (lo + hi) / 2
-      if (fitsAt(mid)) hi = mid
-      else lo = mid
-    }
-    return hi
-  }
-
-  function computeShowcaseView(): { eye: THREE.Vector3; target: THREE.Vector3 } {
-    const target = carToWorld(SHOWCASE_TARGET, new THREE.Vector3())
-    const rawEye = carToWorld(SHOWCASE_EYE, new THREE.Vector3())
-    const direction = rawEye.clone().sub(target).normalize()
-    CAR_FIT_CORNERS.forEach((corner, index) => carToWorld(corner, carFitCornerScratch[index]!))
-    const { freeX, freeY } = freeFractions()
-    const rawDistance = fitDistance(
-      target,
-      direction,
-      carFitCornerScratch,
-      freeX,
-      freeY,
-      CONTROLS_MIN_DISTANCE,
-      CONTROLS_MAX_DISTANCE,
-    )
-    const distance = THREE.MathUtils.clamp(rawDistance * SHOWCASE_FIT_MARGIN, CONTROLS_MIN_DISTANCE, CONTROLS_MAX_DISTANCE)
-    const eye = direction.clone().multiplyScalar(distance).add(target)
-    return { eye, target }
-  }
-
-  function computePresetView(preset: Exclude<CameraPreset, 'showcase'>): { eye: THREE.Vector3; target: THREE.Vector3 } {
-    const view = PRESET_VIEWS[preset]
-    return { eye: carToWorld(view.eye, new THREE.Vector3()), target: carToWorld(view.target, new THREE.Vector3()) }
-  }
-
-  function computePartView(id: PartId): { eye: THREE.Vector3; target: THREE.Vector3 } {
-    assembly.partBounds(id, boxScratch)
-    boxScratch.getBoundingSphere(sphereScratch)
-    const center = sphereScratch.center.clone()
-    const info = partById(id)
-    const focusDirectionCar = info.focus?.direction ?? DEFAULT_FOCUS_DIRECTION
-    const direction = carToWorld(focusDirectionCar, new THREE.Vector3())
-    const radius = Math.max(1, sphereScratch.radius)
-    const distanceFactor = info.focus?.distanceFactor ?? DEFAULT_FOCUS_DISTANCE_FACTOR
-    // The raw radius * distanceFactor reach, clamped, becomes the ceiling the fit search below is
-    // allowed to pull back to: a part with a bigger distanceFactor tolerates a looser final shot.
-    const maxDistance = THREE.MathUtils.clamp(radius * distanceFactor, FOCUS_MIN_DISTANCE, FOCUS_MAX_DISTANCE)
-
-    sphereFitPointScratch[0]!.copy(center).addScaledVector(new THREE.Vector3(1, 0, 0), radius)
-    sphereFitPointScratch[1]!.copy(center).addScaledVector(new THREE.Vector3(-1, 0, 0), radius)
-    sphereFitPointScratch[2]!.copy(center).addScaledVector(new THREE.Vector3(0, 1, 0), radius)
-    sphereFitPointScratch[3]!.copy(center).addScaledVector(new THREE.Vector3(0, -1, 0), radius)
-    sphereFitPointScratch[4]!.copy(center).addScaledVector(new THREE.Vector3(0, 0, 1), radius)
-    sphereFitPointScratch[5]!.copy(center).addScaledVector(new THREE.Vector3(0, 0, -1), radius)
-
-    const { freeX, freeY } = freeFractions()
-    const limitX = freeX * FOCUS_FILL_FRACTION
-    const limitY = freeY * FOCUS_FILL_FRACTION
-    const distance = fitDistance(
-      center,
-      direction,
-      sphereFitPointScratch,
-      limitX,
-      limitY,
-      FOCUS_MIN_DISTANCE,
-      maxDistance,
-    )
-    const eye = direction.clone().multiplyScalar(distance).add(center)
-    eye.y = Math.max(eye.y, MIN_EYE_Y)
-    return { eye, target: center }
-  }
-
-  interface CameraTween {
-    fromEye: THREE.Vector3
-    toEye: THREE.Vector3
-    fromTarget: THREE.Vector3
-    toTarget: THREE.Vector3
-    elapsed: number
-    onDone: () => void
-  }
-  let tween: CameraTween | null = null
-  let currentPreset: CameraPreset | 'custom' | 'part' = 'showcase'
-  let lastAppliedPreset: CameraPreset = 'showcase'
-  /** The very first placement snaps instead of tweening in from the camera's default (0,0,0). */
-  let cameraPlaced = false
-  const createdAt = performance.now()
-
-  function beginTween(eye: THREE.Vector3, target: THREE.Vector3, onDone: () => void): void {
-    if (!cameraPlaced) {
-      cameraPlaced = true
-      camera.position.copy(eye)
-      controls.target.copy(target)
-      camera.lookAt(target)
-      controls.update()
-      onDone()
-      return
-    }
-    tween = {
-      fromEye: camera.position.clone(),
-      toEye: eye,
-      fromTarget: controls.target.clone(),
-      toTarget: target,
-      elapsed: 0,
-      onDone,
-    }
-    controls.enabled = false
-  }
-
-  // OrbitControls.update() re-derives camera.position from its own internal spherical state, so
-  // driving the camera by hand during a tween must bypass it entirely (camera.lookAt instead);
-  // only once the tween finishes do we hand control back and let it resync from the final pose.
-  function updateTween(dt: number): void {
-    if (!tween) return
-    tween.elapsed += dt
-    const t = clamp01(tween.elapsed / PRESET_TWEEN_SECONDS)
-    const s = easeInOut(t)
-    camera.position.lerpVectors(tween.fromEye, tween.toEye, s)
-    controls.target.lerpVectors(tween.fromTarget, tween.toTarget, s)
-    camera.lookAt(controls.target)
-    if (t >= 1) {
-      const done = tween.onDone
-      tween = null
-      controls.enabled = true
-      controls.update()
-      done()
-    }
-  }
-
-  function applyPreset(preset: CameraPreset): void {
-    tween = null
-    currentPreset = preset
-    lastAppliedPreset = preset
-    const view = preset === 'showcase' ? computeShowcaseView() : computePresetView(preset)
-    beginTween(view.eye, view.target, () => events.onCamera(preset))
-  }
-
-  function focusPart(id: PartId | null): void {
-    if (id === null) {
-      applyPreset(lastAppliedPreset)
-      return
-    }
-    tween = null
-    currentPreset = 'part'
-    const view = computePartView(id)
-    beginTween(view.eye, view.target, () => events.onCamera('part'))
-  }
-
-  controls.addEventListener('start', () => {
-    if (tween) return // programmatic tweens disable controls; this guards belt-and-braces
-    if (currentPreset !== 'custom') {
-      currentPreset = 'custom'
-      events.onCamera('custom')
-    }
-  })
-
-  // --- View insets: keep the car clear of the UI ------------------------------------------------
-
-  function applyViewOffset(): void {
-    const width = canvas.clientWidth
-    const height = canvas.clientHeight
-    if (width === 0 || height === 0) return
-    const freeWidth = Math.max(1, width - insets.left - insets.right)
-    const freeHeight = Math.max(1, height - insets.top - insets.bottom)
-    const freeCenterX = insets.left + freeWidth / 2
-    const freeCenterY = insets.top + freeHeight / 2
-    camera.setViewOffset(width, height, -(freeCenterX - width / 2), -(freeCenterY - height / 2), width, height)
-  }
-
-  // --- Explode, hinges, paint, lights, turntable state -------------------------------------------
+  // --- State -------------------------------------------------------------------------------------
 
   let explodeCurrent = 0
   let explodeTarget = 0
+  /** The space the parts fill when fully exploded, in car space. */
+  const explodedBounds = new THREE.Box3()
+  {
+    // Measured before the turntable has turned, while world space is still car space.
+    const partBounds = new THREE.Box3()
+    assembly.setExplode(1)
+    for (const id of PART_IDS) explodedBounds.union(assembly.partBounds(id, partBounds))
+    assembly.setExplode(0)
+  }
+  /** The chassis drops as it comes apart, so the car rises to keep its lowest part off the floor. */
+  const explodeLift = Math.max(0, EXPLODE_FLOOR_CLEARANCE - explodedBounds.min.y)
+  explodedBounds.translate(new THREE.Vector3(0, explodeLift, 0))
   const openTargets: Record<HingedPartId, number> = { hood: 0, doorLeft: 0, doorRight: 0, trunkLid: 0 }
   const openCurrent: Record<HingedPartId, number> = { hood: 0, doorLeft: 0, doorRight: 0, trunkLid: 0 }
   let headlightsOn = false
   let engineRunning = false
-  /** `elapsedTime` when the engine last started or stopped, for the start-up and shutdown shudders. */
-  /** Starts long enough ago that the engine-off shudder has already died away at boot. */
+  /** When the engine last started or stopped; far enough back that nothing shakes at first. */
   let engineToggledAt = -ENGINE_SHAKE_STOP_SECONDS
+  let throttle = 0
+  let throttleTarget = 0
   let turntableOn = true
+  let spinRate = 0
+  let reducedMotion = false
   let paused = false
   let selectedId: PartId | null = null
   let hoveredId: PartId | null = null
   let elapsedTime = 0
   let readyFired = false
+  let framesToDraw = IDLE_FRAMES
+  const createdAt = performance.now()
+
+  function invalidate(): void {
+    framesToDraw = IDLE_FRAMES
+  }
+
+  // --- Camera ------------------------------------------------------------------------------------
+
+  let insetTarget: ViewInsets = { left: 0, top: 0, right: 0, bottom: 0 }
+  const insets: ViewInsets = { left: 0, top: 0, right: 0, bottom: 0 }
+
+  let view: CameraPreset | 'custom' | 'part' = 'showcase'
+  let lastPreset: CameraPreset = 'showcase'
+  /** The car keeps turning while the visitor looks round it, unless they came from a fixed view. */
+  let customKeepsTurning = true
+
+  interface CameraMove {
+    from: CameraPose
+    /** In car space unless `world`, so the shot stays aimed while the turntable coasts to rest. */
+    to: CameraPose
+    world: boolean
+    elapsed: number
+    seconds: number
+    announce: CameraPreset | 'part'
+  }
+  let move: CameraMove | null = null
+  let cameraPlaced = false
+  const poseScratch: CameraPose = { eye: new THREE.Vector3(), target: new THREE.Vector3() }
+  const goalScratch: CameraPose = { eye: new THREE.Vector3(), target: new THREE.Vector3() }
+
+  function viewFrame(): ViewFrame {
+    const width = canvas.clientWidth || 1
+    const height = canvas.clientHeight || 1
+    return { width, height, insets: insetTarget, fovDegrees: fovForAspect(width / height) }
+  }
+
+  function carToWorld(pose: CameraPose, out: CameraPose): CameraPose {
+    const angle = showroom.turntable.rotation.y
+    out.eye.copy(pose.eye).applyAxisAngle(Y_AXIS, angle)
+    out.target.copy(pose.target).applyAxisAngle(Y_AXIS, angle)
+    out.fovDegrees = pose.fovDegrees
+    return out
+  }
+
+  function placeCamera(pose: CameraPose): void {
+    const fov = pose.fovDegrees ?? fovForAspect(camera.aspect)
+    if (camera.fov !== fov) {
+      camera.fov = fov
+      camera.updateProjectionMatrix()
+    }
+    camera.position.copy(pose.eye)
+    controls.target.copy(pose.target)
+    camera.lookAt(pose.target)
+  }
+
+  function beginMove(to: CameraPose, world: boolean, announce: CameraPreset | 'part'): void {
+    const from = { eye: camera.position.clone(), target: controls.target.clone(), fovDegrees: camera.fov }
+    const goal = world ? to : carToWorld(to, { eye: new THREE.Vector3(), target: new THREE.Vector3() })
+    const snap = !cameraPlaced || reducedMotion
+    cameraPlaced = true
+    controls.enabled = false
+    move = { from, to, world, elapsed: 0, seconds: snap ? 0 : moveSeconds(from, goal), announce }
+    if (snap) updateMove(0)
+    invalidate()
+  }
+
+  // OrbitControls re-derives the camera from its own state on every update, so a move drives the
+  // camera by hand and hands it back at the end.
+  function updateMove(dt: number): void {
+    if (!move) return
+    move.elapsed += dt
+    const progress = move.seconds === 0 ? 1 : clamp01(move.elapsed / move.seconds)
+    const goal = move.world ? move.to : carToWorld(move.to, goalScratch)
+    goal.fovDegrees ??= fovForAspect(camera.aspect)
+    placeCamera(poseBetween(move.from, goal, progress, poseScratch))
+    if (progress < 1) return
+    const { announce } = move
+    move = null
+    releaseControls()
+    events.onCamera(announce)
+  }
+
+  function releaseControls(): void {
+    controls.enabled = true
+    const showcase = presetPose('showcase', viewFrame(), explodeTarget > 0 ? explodedBounds : null)
+    controls.maxDistance = Math.max(
+      showcase.eye.distanceTo(showcase.target) * ZOOM_OUT_ALLOWANCE,
+      camera.position.distanceTo(controls.target),
+    )
+    controls.update()
+  }
+
+  function applyPreset(preset: CameraPreset): void {
+    view = preset
+    lastPreset = preset
+    const pose = presetPose(preset, viewFrame(), explodeTarget > 0 ? explodedBounds : null)
+    // The showcase starts from the car's front three-quarter wherever the turntable has got to,
+    // then stands still while the car turns.
+    if (preset === 'showcase') beginMove(carToWorld(pose, { eye: new THREE.Vector3(), target: new THREE.Vector3() }), true, preset)
+    else beginMove(pose, false, preset)
+  }
+
+  const boxScratch = new THREE.Box3()
+  const partBoxScratch = new THREE.Box3()
+  const toCarSpace = new THREE.Matrix4()
+
+  function applyPartView(id: PartId): void {
+    view = 'part'
+    // The box is measured on the turntable, so its size does not depend on the angle.
+    assembly.group.updateWorldMatrix(true, true)
+    toCarSpace.copy(showroom.turntable.matrixWorld).invert()
+    boxScratch.makeEmpty()
+    assembly.forEachMesh(id, (mesh) => {
+      if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox()
+      partBoxScratch.copy(mesh.geometry.boundingBox!).applyMatrix4(mesh.matrixWorld).applyMatrix4(toCarSpace)
+      boxScratch.union(partBoxScratch)
+    })
+    const direction = new THREE.Vector3(...(partById(id).focus?.direction ?? DEFAULT_FOCUS_DIRECTION)).normalize()
+    beginMove(partPose(boxScratch, direction, viewFrame()), false, 'part')
+  }
+
+  function focusPart(id: PartId | null): void {
+    if (id === null) applyPreset(lastPreset)
+    else applyPartView(id)
+  }
+
+  /** The free space changed, so a fitted view has to be measured again. */
+  function refit(): void {
+    if (view === 'custom') return
+    if (performance.now() - createdAt < BOOT_SNAP_MS) {
+      cameraPlaced = false
+      Object.assign(insets, insetTarget)
+    }
+    if (view === 'part') {
+      if (selectedId) applyPartView(selectedId)
+    } else if (view === 'showcase' && cameraPlaced) {
+      // Keep looking from the same side; only the distance has to change.
+      const pose = presetPose('showcase', viewFrame(), explodeTarget > 0 ? explodedBounds : null)
+      const offset = pose.eye.clone().sub(pose.target)
+      const current = camera.position.clone().sub(controls.target)
+      const heading = Math.atan2(current.x, current.z) - Math.atan2(offset.x, offset.z)
+      offset.applyAxisAngle(Y_AXIS, heading)
+      beginMove({ eye: offset.add(pose.target), target: pose.target }, true, 'showcase')
+    } else {
+      applyPreset(view)
+    }
+  }
+
+  function takeControl(): void {
+    if (view === 'custom') return
+    customKeepsTurning = view === 'showcase'
+    view = 'custom'
+    events.onCamera('custom')
+  }
+
+  /** A drag or a scroll during a camera move takes over from wherever the camera has got to. */
+  function interruptMove(): void {
+    if (!move) return
+    move = null
+    releaseControls()
+    takeControl()
+  }
+  // Capture phase, so the controls are live again before OrbitControls sees the same event.
+  canvas.addEventListener('pointerdown', interruptMove, { capture: true })
+  canvas.addEventListener('wheel', interruptMove, { capture: true, passive: true })
+  // Only a drag or a zoom takes over. A plain click starts a gesture too, but moves nothing.
+  let gesturing = false
+  controls.addEventListener('start', () => { gesturing = true })
+  controls.addEventListener('change', () => { if (gesturing) takeControl() })
+  controls.addEventListener('end', () => { gesturing = false })
+
+  function applyViewOffset(): void {
+    const width = canvas.clientWidth
+    const height = canvas.clientHeight
+    if (width === 0 || height === 0) return
+    camera.setViewOffset(width, height, (insets.right - insets.left) / 2, (insets.bottom - insets.top) / 2, width, height)
+  }
+
+  function updateInsets(rate: number, dt: number): boolean {
+    let moving = false
+    for (const side of ['left', 'top', 'right', 'bottom'] as const) {
+      if (insets[side] === insetTarget[side]) continue
+      insets[side] = approach(insets[side], insetTarget[side], rate, dt, 0.2)
+      moving = true
+    }
+    if (moving) applyViewOffset()
+    return moving
+  }
+
+  function setViewInsets(next: ViewInsets): void {
+    const clean = (value: number): number => (Number.isFinite(value) && value > 0 ? value : 0)
+    const cleaned = { left: clean(next.left), top: clean(next.top), right: clean(next.right), bottom: clean(next.bottom) }
+    const changed = (['left', 'top', 'right', 'bottom'] as const).some((side) => Math.abs(cleaned[side] - insetTarget[side]) > 0.5)
+    if (!changed) return
+    insetTarget = cleaned
+    refit()
+    applyViewOffset()
+    invalidate()
+  }
+
+  // --- The car -----------------------------------------------------------------------------------
 
   function setPaint(id: PaintId): void {
     assembly.materials.setPaint(paintById(id))
     refreshPaintVariants()
+    invalidate()
   }
 
   function setExplode(amount: number): void {
     const clamped = clamp01(amount)
     if (explodeTarget === 0 && clamped > 0) events.onSound('explode', clamped)
     else if (explodeTarget !== 0 && clamped === 0) events.onSound('assemble', 1)
+    const wasExploded = explodeTarget > 0
     explodeTarget = clamped
+    // Step back once when the parts start to fly and forward once when they are home again, so the
+    // camera is not chasing the slider.
+    if (wasExploded !== clamped > 0) {
+      if (view === 'custom') releaseControls()
+      else if (view !== 'part' && isWholeCarView(view)) refit()
+    }
+    invalidate()
   }
 
   function setOpen(part: HingedPartId, open: boolean): void {
     const target = open ? 1 : 0
     if (openTargets[part] !== target) events.onSound(open ? 'latchOpen' : 'latchClose', 1)
     openTargets[part] = target
-  }
-
-  function setCameraPreset(preset: CameraPreset): void {
-    applyPreset(preset)
+    invalidate()
   }
 
   function setSelected(id: PartId | null): void {
     if (id === selectedId) return
     selectedId = id
     // Selecting ghosts the rest of the car and deselecting restores it, so every part is redressed.
-    refreshAllPartEmphasis()
-  }
-
-  function setTurntable(on: boolean): void {
-    turntableOn = on
+    for (const part of PART_IDS) refreshPartEmphasis(part)
   }
 
   function setHeadlights(on: boolean): void {
     if (on === headlightsOn) return
     headlightsOn = on
     assembly.materials.setLights(on)
-    headlightLeft.visible = on
-    headlightRight.visible = on
-    taillightLeft.visible = on
-    taillightRight.visible = on
+    setLampIntensity(on)
     events.onSound(on ? 'lightsOn' : 'lightsOff', 1)
+    invalidate()
   }
 
   /**
@@ -784,7 +594,7 @@ export function createEngine(canvas: HTMLCanvasElement, events: EngineEvents): E
     if (engineRunning) {
       if (sinceToggle < STARTER_CRANK_SECONDS) return ENGINE_SHAKE_CRANK
       const sinceCatch = sinceToggle - STARTER_CRANK_SECONDS
-      return 1 + (ENGINE_SHAKE_CATCH - 1) * Math.exp(-sinceCatch / (CATCH_FLARE_SECONDS * ENGINE_SHAKE_SETTLE_FRACTION))
+      return 1 + throttle * 0.9 + (ENGINE_SHAKE_CATCH - 1) * Math.exp(-sinceCatch / (CATCH_FLARE_SECONDS * ENGINE_SHAKE_SETTLE_FRACTION))
     }
     if (sinceToggle >= ENGINE_SHAKE_STOP_SECONDS) return 0
     return ENGINE_SHAKE_STOP * (1 - sinceToggle / ENGINE_SHAKE_STOP_SECONDS)
@@ -794,47 +604,23 @@ export function createEngine(canvas: HTMLCanvasElement, events: EngineEvents): E
     if (on === engineRunning) return
     engineRunning = on
     engineToggledAt = elapsedTime
+    if (!on) throttleTarget = 0
     events.onSound(on ? 'starter' : 'engineStop', 1)
+    invalidate()
   }
 
-  function setViewInsets(next: ViewInsets): void {
-    const clean = (value: number): number => (Number.isFinite(value) && value > 0 ? value : 0)
-    const cleaned = { left: clean(next.left), top: clean(next.top), right: clean(next.right), bottom: clean(next.bottom) }
-    const changed =
-      cleaned.left !== insets.left || cleaned.top !== insets.top || cleaned.right !== insets.right || cleaned.bottom !== insets.bottom
-    insets = cleaned
-    applyViewOffset()
-    // The showcase fit depends on the free rect, so a panel opening or closing re-fits the car
-    // (a short tween); fixed presets and the user's own orbit only get the offset shift above.
-    // The UI reports its first insets just after boot, when the car has already been fitted to the
-    // bare viewport: that refit snaps, or the opening frames dolly in from low under the nose.
-    if (changed && currentPreset === 'showcase') {
-      if (performance.now() - createdAt < BOOT_SNAP_MS) cameraPlaced = false
-      applyPreset('showcase')
-    }
-  }
-
-  function setPausedState(next: boolean): void {
-    paused = next
-  }
-
-  // --- Hover / pick raycasting: throttled to once per rendered frame -----------------------------
+  // --- Hover and pick: at most one raycast per rendered frame ------------------------------------
 
   const raycaster = new THREE.Raycaster()
   const ndcScratch = new THREE.Vector2()
 
-  function pointerNdc(event: PointerEvent): THREE.Vector2 {
+  function partAt(clientX: number, clientY: number): PartId | null {
     const rect = canvas.getBoundingClientRect()
-    const x = rect.width > 0 ? ((event.clientX - rect.left) / rect.width) * 2 - 1 : 0
-    const y = rect.height > 0 ? -(((event.clientY - rect.top) / rect.height) * 2 - 1) : 0
-    return ndcScratch.set(x, y)
-  }
-
-  function raycastPartAt(event: PointerEvent): PartId | null {
-    raycaster.setFromCamera(pointerNdc(event), camera)
-    const hits = raycaster.intersectObject(assembly.group, true)
-    if (hits.length === 0) return null
-    return assembly.partIdAt(hits[0]!.object)
+    if (rect.width === 0 || rect.height === 0) return null
+    ndcScratch.set(((clientX - rect.left) / rect.width) * 2 - 1, 1 - ((clientY - rect.top) / rect.height) * 2)
+    raycaster.setFromCamera(ndcScratch, camera)
+    const hit = raycaster.intersectObject(assembly.group, true)[0]
+    return hit ? assembly.partIdAt(hit.object) : null
   }
 
   function updateHover(id: PartId | null): void {
@@ -847,80 +633,85 @@ export function createEngine(canvas: HTMLCanvasElement, events: EngineEvents): E
     events.onHover(hoveredId)
   }
 
-  let pendingHoverEvent: PointerEvent | null = null
-  interface PointerDownInfo {
-    x: number
-    y: number
-    time: number
-    part: PartId | null
-  }
-  let downInfo: PointerDownInfo | null = null
+  let hoverPoint: { x: number; y: number } | null = null
+  let press: { x: number; y: number; time: number; part: PartId | null; pointerId: number } | null = null
+  let pointersDown = 0
 
   function handlePointerMove(event: PointerEvent): void {
-    pendingHoverEvent = event
+    // A finger has no hover, and while a button is held the visitor is turning the car.
+    if (event.pointerType === 'touch' || event.buttons !== 0) return
+    hoverPoint = { x: event.clientX, y: event.clientY }
   }
 
   function handlePointerDown(event: PointerEvent): void {
-    downInfo = { x: event.clientX, y: event.clientY, time: performance.now(), part: raycastPartAt(event) }
+    pointersDown++
+    // A second finger is a pinch, never a pick.
+    press = pointersDown > 1 || event.button !== 0
+      ? null
+      : { x: event.clientX, y: event.clientY, time: performance.now(), part: partAt(event.clientX, event.clientY), pointerId: event.pointerId }
   }
 
   function handlePointerUp(event: PointerEvent): void {
-    const down = downInfo
-    downInfo = null
-    if (!down) return
-    const distance = Math.hypot(event.clientX - down.x, event.clientY - down.y)
-    const duration = performance.now() - down.time
-    if (distance > PICK_MAX_DRAG_PX || duration > PICK_MAX_DURATION_MS) return
-    const upPart = raycastPartAt(event)
-    if (upPart === down.part) events.onPick(upPart)
+    pointersDown = Math.max(0, pointersDown - 1)
+    const down = press
+    press = null
+    if (!down || down.pointerId !== event.pointerId) return
+    if (Math.hypot(event.clientX - down.x, event.clientY - down.y) > PICK_MAX_DRAG_PX) return
+    if (performance.now() - down.time > PICK_MAX_DURATION_MS) return
+    events.onPick(down.part)
+  }
+
+  function handlePointerCancel(): void {
+    pointersDown = Math.max(0, pointersDown - 1)
+    press = null
   }
 
   function handlePointerLeave(): void {
-    pendingHoverEvent = null
-    downInfo = null
+    hoverPoint = null
     updateHover(null)
   }
 
   canvas.addEventListener('pointermove', handlePointerMove)
   canvas.addEventListener('pointerdown', handlePointerDown)
   canvas.addEventListener('pointerup', handlePointerUp)
-  canvas.addEventListener('pointercancel', handlePointerLeave)
+  canvas.addEventListener('pointercancel', handlePointerCancel)
   canvas.addEventListener('pointerleave', handlePointerLeave)
 
-  // --- Resize ------------------------------------------------------------------------------------
+  // --- Size and quality --------------------------------------------------------------------------
+
+  let canvasWidth = 0
+  let canvasHeight = 0
 
   function handleResize(): void {
     const width = canvas.clientWidth
     const height = canvas.clientHeight
     if (width === 0 || height === 0) return
+    const changed = width !== canvasWidth || height !== canvasHeight
+    canvasWidth = width
+    canvasHeight = height
     renderer.setSize(width, height, false)
-    composer.setSize(width, height)
-    aspect = width / height
-    camera.aspect = aspect
-    camera.fov = fovFor(aspect)
-    camera.clearViewOffset()
-    camera.updateProjectionMatrix()
+    composer?.setSize(width, height)
+    camera.aspect = width / height
+    camera.fov = fovForAspect(camera.aspect)
     applyViewOffset()
+    if (changed) refit()
+    invalidate()
   }
-
-  const resizeObserver = new ResizeObserver(() => handleResize())
-  resizeObserver.observe(canvas)
-  handleResize()
-  applyPreset('showcase')
-
-  // --- Quality steps ------------------------------------------------------------------------------
 
   function applyQualityStep(): void {
     const step = QUALITY_STEPS[qualityStep]!
     const pixelRatio = Math.min(window.devicePixelRatio, step.pixelRatio)
     renderer.setPixelRatio(pixelRatio)
-    composer.setPixelRatio(pixelRatio)
-    bloomPass.enabled = step.bloom
-    gtaoPass.enabled = step.ao
-    showroom.setReflections(step.reflections)
+    if (step.post) ensureComposer().setPixelRatio(pixelRatio)
+    else disposeComposer()
+    showroom.setReflections(step.reflectionSize)
+    showroom.setShadowMapSize(step.shadowMapSize)
+    canvas.dataset.quality = String(qualityStep)
     handleResize()
   }
   applyQualityStep()
+  const resizeObserver = new ResizeObserver(handleResize)
+  resizeObserver.observe(canvas)
 
   let smoothedFrameSeconds = 0
   let slowFrames = 0
@@ -933,7 +724,7 @@ export function createEngine(canvas: HTMLCanvasElement, events: EngineEvents): E
       smoothedFrameSeconds = frameSeconds
       return
     }
-    smoothedFrameSeconds += (frameSeconds - smoothedFrameSeconds) * 0.1
+    smoothedFrameSeconds += (Math.min(frameSeconds, 0.25) - smoothedFrameSeconds) * 0.1
     slowFrames = smoothedFrameSeconds > SLOW_FRAME_SECONDS ? slowFrames + 1 : 0
     if (slowFrames < SLOW_FRAMES_TO_STEP_DOWN) return
     qualityStep++
@@ -945,57 +736,77 @@ export function createEngine(canvas: HTMLCanvasElement, events: EngineEvents): E
   // --- Main loop -----------------------------------------------------------------------------
 
   let rafId = 0
-  let lastFrameTime = 0
-  let hasLastFrameTime = false
+  let lastFrameTime = -1
+  const lastCameraMatrix = new THREE.Matrix4()
+
+  /** Moves everything on by `dt` seconds and reports whether anything is still in motion. */
+  function step(dt: number): boolean {
+    elapsedTime += dt
+    let moving = updateInsets(reducedMotion ? REDUCED_MOTION_RATE : INSET_APPROACH_RATE, dt)
+
+    if (explodeCurrent !== explodeTarget) {
+      explodeCurrent = approach(explodeCurrent, explodeTarget, reducedMotion ? REDUCED_MOTION_RATE : EXPLODE_APPROACH_RATE, dt)
+      moving = true
+    }
+    assembly.setExplode(explodeCurrent)
+    assembly.group.position.y = TURNTABLE_HEIGHT + explodeLift * explodeCurrent
+    showroom.setContactShadow(1 - explodeCurrent)
+
+    for (const part of HINGED_PARTS) {
+      if (openCurrent[part] === openTargets[part]) continue
+      openCurrent[part] = approach(openCurrent[part], openTargets[part], reducedMotion ? REDUCED_MOTION_RATE : HINGE_APPROACH_RATE, dt)
+      assembly.setOpenness(part, openCurrent[part])
+      moving = true
+    }
+
+    throttle = approach(throttle, throttleTarget, 8, dt)
+    const shake = engineShakeAmount(elapsedTime - engineToggledAt)
+    assembly.setEngineShake(reducedMotion ? 0 : shake, elapsedTime)
+    if (shake > 0 && !reducedMotion) moving = true
+
+    const turning = turntableOn && (view === 'showcase' || (view === 'custom' && customKeepsTurning))
+    spinRate = approach(spinRate, turning ? TURNTABLE_SPIN_RATE : 0, TURNTABLE_APPROACH_RATE, dt, 1e-3)
+    if (spinRate !== 0) {
+      showroom.turntable.rotation.y = (showroom.turntable.rotation.y + spinRate * dt) % (Math.PI * 2)
+      moving = true
+    }
+
+    if (move) {
+      updateMove(dt)
+      moving = true
+    } else {
+      controls.update()
+    }
+    return moving
+  }
 
   function animate(now: number): void {
     rafId = requestAnimationFrame(animate)
-    if (!hasLastFrameTime) {
-      hasLastFrameTime = true
-      lastFrameTime = now
+    const frameSeconds = lastFrameTime < 0 ? 1 / 60 : (now - lastFrameTime) / 1000
+    lastFrameTime = now
+    if (paused) return
+
+    if (hoverPoint) {
+      const point = hoverPoint
+      hoverPoint = null
+      updateHover(partAt(point.x, point.y))
+    }
+
+    const moving = step(Math.min(MAX_FRAME_SECONDS, frameSeconds))
+    camera.updateMatrixWorld()
+    if (moving || !lastCameraMatrix.equals(camera.matrixWorld)) invalidate()
+    lastCameraMatrix.copy(camera.matrixWorld)
+    // Nothing moved: leave the last picture up and let the device cool down.
+    if (framesToDraw <= 0) {
+      settleFrames = Math.max(settleFrames, 5)
       return
     }
-    const frameSeconds = (now - lastFrameTime) / 1000
-    const rawDt = Math.min(MAX_FRAME_SECONDS, frameSeconds)
-    lastFrameTime = now
-    const dt = paused ? 0 : rawDt
+    framesToDraw--
+    watchFrameRate(frameSeconds)
 
-    if (pendingHoverEvent) {
-      const event = pendingHoverEvent
-      pendingHoverEvent = null
-      updateHover(raycastPartAt(event))
-    }
-
-    elapsedTime += dt
-
-    explodeCurrent = approach(explodeCurrent, explodeTarget, EXPLODE_APPROACH_RATE, dt)
-    assembly.setExplode(explodeCurrent)
-
-    for (const part of HINGED_PARTS) {
-      openCurrent[part] = approach(openCurrent[part], openTargets[part], HINGE_APPROACH_RATE, dt)
-      assembly.setOpenness(part, openCurrent[part])
-    }
-
-    assembly.setEngineShake(engineShakeAmount(elapsedTime - engineToggledAt), elapsedTime)
-
-    if (turntableOn && (currentPreset === 'showcase' || currentPreset === 'custom')) {
-      showroom.turntable.rotation.y += TURNTABLE_SPIN_RATE * dt
-    }
-
-    showroom.update(dt, elapsedTime)
-
-    if (tween) updateTween(dt)
-    else {
-      // Zooming out is capped by the nearest wall in the camera's current direction, not by a
-      // fixed radius, so the camera cannot back out through the wall behind the tail.
-      orbitDirectionScratch.subVectors(camera.position, controls.target).normalize()
-      controls.maxDistance = Math.min(CONTROLS_MAX_DISTANCE, orbitDistanceInsideWalls(controls.target, orbitDirectionScratch))
-      controls.update()
-    }
-
-    if (!paused) watchFrameRate(frameSeconds)
-
-    composer.render()
+    showroom.beginFrame()
+    if (composer) composer.render()
+    else renderer.render(scene, camera)
 
     if (!readyFired) {
       readyFired = true
@@ -1010,55 +821,64 @@ export function createEngine(canvas: HTMLCanvasElement, events: EngineEvents): E
     setPaint,
     setExplode,
     setOpen,
-    setCameraPreset,
+    setCameraPreset: applyPreset,
     focusPart,
     setSelected,
-    setTurntable,
+    setTurntable(on) {
+      turntableOn = on
+      if (on && view === 'custom') customKeepsTurning = true
+    },
     setHeadlights,
     setEngineRunning,
+    setThrottle(amount) {
+      throttleTarget = engineRunning ? clamp01(amount) : 0
+    },
+    setReducedMotion(on) {
+      reducedMotion = on
+      controls.enableDamping = !on
+    },
     setViewInsets,
-    setPaused: setPausedState,
-    resize(): void {
-      handleResize()
+    setPaused(next) {
+      paused = next
+      lastFrameTime = -1
+      invalidate()
     },
     getSnapshot(): EngineSnapshot {
-      const open: Record<HingedPartId, boolean> = {
-        hood: openTargets.hood > 0.5,
-        doorLeft: openTargets.doorLeft > 0.5,
-        doorRight: openTargets.doorRight > 0.5,
-        trunkLid: openTargets.trunkLid > 0.5,
-      }
       return {
         explode: explodeCurrent,
-        open,
+        open: {
+          hood: openTargets.hood > 0.5,
+          doorLeft: openTargets.doorLeft > 0.5,
+          doorRight: openTargets.doorRight > 0.5,
+          trunkLid: openTargets.trunkLid > 0.5,
+        },
         headlights: headlightsOn,
         engineRunning,
         turntable: turntableOn,
+        view,
+        moving: move !== null,
+        quality: qualityStep,
       }
     },
     dispose(): void {
       cancelAnimationFrame(rafId)
       resizeObserver.disconnect()
+      canvas.removeEventListener('pointerdown', interruptMove, { capture: true })
+      canvas.removeEventListener('wheel', interruptMove, { capture: true })
       canvas.removeEventListener('pointermove', handlePointerMove)
       canvas.removeEventListener('pointerdown', handlePointerDown)
       canvas.removeEventListener('pointerup', handlePointerUp)
-      canvas.removeEventListener('pointercancel', handlePointerLeave)
+      canvas.removeEventListener('pointercancel', handlePointerCancel)
       canvas.removeEventListener('pointerleave', handlePointerLeave)
       canvas.style.cursor = ''
-
       controls.dispose()
-
       for (const { variant } of variantCache.values()) variant.dispose()
       variantCache.clear()
-
       assembly.dispose()
       showroom.dispose()
-
-      renderPass.dispose()
-      gtaoPass.dispose()
-      bloomPass.dispose()
-      outputPass.dispose()
-      composer.dispose()
+      headlamps.forEach((lamp) => lamp.dispose())
+      tailLamp.dispose()
+      disposeComposer()
       environmentTarget.dispose()
       renderer.dispose()
     },

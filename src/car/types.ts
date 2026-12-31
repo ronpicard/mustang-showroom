@@ -6,7 +6,7 @@
  * Coordinate frame, used everywhere a position appears (car space):
  *   +Y up, ground at y = 0
  *   +Z toward the front of the car (the nose), −Z toward the tail
- *   +X toward the passenger's side (the car's right); the driver sits at −X
+ *   +X toward the driver's side (the car's left, since +Z faces forward); the passenger is at −X
  *   origin on the ground, on the centreline, midway between the axles
  * Units are inches, matching the sibling projects.
  */

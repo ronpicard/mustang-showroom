@@ -40,6 +40,7 @@ import {
   SHOCK_TOWER_Z,
   STEERING_WHEEL_CENTER,
   STEERING_WHEEL_TILT,
+  TAIL_PANEL_FACE_Z,
   TAIL_Z,
   TRANSMISSION_REAR_Z,
   TRUNK_FRONT_Z,
@@ -64,6 +65,9 @@ const TUNNEL_WIDTH = 12
 const TUNNEL_HEIGHT = 7
 /** Arc segments used to sweep the tunnel's half-round cross-section. */
 const TUNNEL_SEGMENTS = 16
+/** The rear wheels come inboard of the sills, so the floor narrows between them from here back. */
+const REAR_WHEELHOUSE_Z = REAR_AXLE_Z + WHEEL_ARCH_RADIUS + 1
+const FLOOR_HALF_WIDTH_BETWEEN_WHEELS = 23.5
 /** The trunk floor sits this far above the cabin floor, over the fuel tank and spare. */
 const TRUNK_FLOOR_RISE = 2
 /** The trunk floor runs this far past the tail for the valance lip to tuck under. */
@@ -144,11 +148,11 @@ const ANTI_ROLL_END_LINK_DROP = 2
 // Steering
 // -------------------------------------------------------------------------------------------
 
-const STEERING_BOX_POSITION: readonly [number, number, number] = [-16, 14, 50]
+const STEERING_BOX_POSITION: readonly [number, number, number] = [16, 14, 50]
 const STEERING_BOX_SIZE: readonly [number, number, number] = [4, 5, 5]
 const CENTER_LINK_Y = 10.5
 const CENTER_LINK_Z = FRONT_AXLE_Z - 6
-const IDLER_ARM_X = 16
+const IDLER_ARM_X = -16
 const LINK_RADIUS = 0.65
 const STEERING_COLUMN_DIAMETER = 1.5
 
@@ -340,14 +344,19 @@ function buildFloorPan(materials: CarMaterials): THREE.Group {
 
   const cabinFrontZ = FIREWALL_Z
   const cabinRearZ = TRUNK_FRONT_Z - 6
-  const cabinLength = cabinFrontZ - cabinRearZ
-  const floor = boxMesh(ROCKER_HALF_WIDTH * 2, 1, cabinLength, materials.underbody, 0.2)
-  floor.position.set(0, FLOOR_Y - 0.5, (cabinFrontZ + cabinRearZ) / 2)
-  group.add(floor)
-  // A thin carpet skin on top of the same span reads as the trimmed cabin floor from inside.
-  const carpetTop = boxMesh(ROCKER_HALF_WIDTH * 2 - 1, 0.3, cabinLength - 1, materials.carpet, 0.1)
-  carpetTop.position.set(0, FLOOR_Y + 0.15, (cabinFrontZ + cabinRearZ) / 2)
-  group.add(carpetTop)
+  // Full width under the seats, then narrow enough to pass between the rear wheels.
+  const spans = [
+    { half: ROCKER_HALF_WIDTH, from: cabinFrontZ, to: REAR_WHEELHOUSE_Z },
+    { half: FLOOR_HALF_WIDTH_BETWEEN_WHEELS, from: REAR_WHEELHOUSE_Z, to: cabinRearZ },
+  ]
+  for (const { half, from, to } of spans) {
+    const floor = boxMesh(half * 2, 1, from - to, materials.underbody, 0.2)
+    floor.position.set(0, FLOOR_Y - 0.5, (from + to) / 2)
+    // A thin carpet skin on top of the same span reads as the trimmed cabin floor from inside.
+    const carpetTop = boxMesh(half * 2 - 1, 0.3, from - to, materials.carpet, 0.1)
+    carpetTop.position.set(0, FLOOR_Y + 0.15, (from + to) / 2)
+    group.add(floor, carpetTop)
+  }
 
   const tunnelLength = FIREWALL_Z - REAR_SEAT_Z
   const tunnel = finishMesh(
@@ -534,11 +543,11 @@ function buildSteering(materials: CarMaterials): THREE.Group {
   box.position.set(...STEERING_BOX_POSITION)
   group.add(box)
 
-  const pitmanEnd: P3 = [STEERING_BOX_POSITION[0] + 3, CENTER_LINK_Y, CENTER_LINK_Z]
+  const pitmanEnd: P3 = [STEERING_BOX_POSITION[0] - 3, CENTER_LINK_Y, CENTER_LINK_Z]
   group.add(cylinderBetween(STEERING_BOX_POSITION, pitmanEnd, LINK_RADIUS, materials.steelDark))
 
   const idlerBase: P3 = [IDLER_ARM_X, STEERING_BOX_POSITION[1], STEERING_BOX_POSITION[2]]
-  const idlerEnd: P3 = [IDLER_ARM_X - 3, CENTER_LINK_Y, CENTER_LINK_Z]
+  const idlerEnd: P3 = [IDLER_ARM_X + 3, CENTER_LINK_Y, CENTER_LINK_Z]
   const idlerPivot = boxMesh(1.5, 1.5, 1.5, materials.steelDark, 0.3)
   idlerPivot.position.set(...idlerBase)
   group.add(idlerPivot)
@@ -548,7 +557,7 @@ function buildSteering(materials: CarMaterials): THREE.Group {
 
   for (const side of [-1, 1]) {
     const knuckleArm: P3 = [side * (WHEEL_CENTER_X_FRONT - 4), CENTER_LINK_Y, FRONT_AXLE_Z - 4]
-    const linkEnd = side < 0 ? pitmanEnd : idlerEnd
+    const linkEnd = side > 0 ? pitmanEnd : idlerEnd
     group.add(cylinderBetween(linkEnd, knuckleArm, LINK_RADIUS, materials.steelBright))
   }
 
@@ -618,7 +627,10 @@ function buildLeafSprings(materials: CarMaterials): THREE.Group {
         [side * LEAF_SPRING_X, baseY, rearZ],
       ]
       const leafMesh = tubeAlong(points, LEAF_WIDTH / 2, materials.steelBright, 16, 6)
-      leafMesh.scale.y = LEAF_THICKNESS / (LEAF_WIDTH / 2)
+      // Flatten the round tube into a leaf about its own height, not about the ground.
+      const flatten = LEAF_THICKNESS / LEAF_WIDTH
+      leafMesh.scale.y = flatten
+      leafMesh.position.y = baseY * (1 - flatten)
       group.add(leafMesh)
     }
 
@@ -634,7 +646,7 @@ function buildLeafSprings(materials: CarMaterials): THREE.Group {
     uBolt.position.set(side * LEAF_SPRING_X, LEAF_SPRING_Y - LEAF_SAG * 0.6, REAR_AXLE_Z)
     group.add(uBolt)
 
-    const shockZ = REAR_AXLE_Z + (side < 0 ? -REAR_SHOCK_STAGGER_Z : REAR_SHOCK_STAGGER_Z)
+    const shockZ = REAR_AXLE_Z + side * REAR_SHOCK_STAGGER_Z
     group.add(
       cylinderBetween(
         [side * LEAF_SPRING_X, LEAF_SPRING_Y, shockZ],
@@ -723,8 +735,10 @@ function buildFuelTank(materials: CarMaterials): THREE.Group {
   group.add(tank)
 
   const neckStart: P3 = [0, FUEL_TANK_CENTER[1] + FUEL_TANK_SIZE[1] / 2, FUEL_TANK_CENTER[2] - FUEL_TANK_SIZE[2] / 2 + 2]
-  const neckEnd: P3 = [0, FUEL_CAP_Y, TAIL_Z + 2]
-  group.add(tubeAlong([neckStart, neckEnd], FILLER_NECK_RADIUS, materials.steelDark, 10, 8))
+  // Up inside the trunk first, so the neck meets the cap from behind instead of cutting through the panel.
+  const neckBend: P3 = [0, FUEL_CAP_Y - 3, TAIL_PANEL_FACE_Z + 3]
+  const neckEnd: P3 = [0, FUEL_CAP_Y, TAIL_PANEL_FACE_Z + 0.8]
+  group.add(tubeAlong([neckStart, neckBend, neckEnd], FILLER_NECK_RADIUS, materials.steelDark, 10, 8))
 
   const senderPlate = finishMesh(
     new THREE.Mesh(new THREE.CylinderGeometry(SENDER_PLATE_RADIUS, SENDER_PLATE_RADIUS, SENDER_PLATE_THICKNESS, 16), materials.steelBright),

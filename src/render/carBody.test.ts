@@ -115,7 +115,7 @@ test('the air-cleaner seal lies flat and the radiator clears the closed hood', (
     for (const id of BODY_SIDE_PARTS) {
       const liner = assembly.partObjects(id)[0]!.children[1] as THREE.Mesh
       const normals = liner.geometry.getAttribute('normal')
-      const expected = id.endsWith('Left') ? -1 : 1
+      const expected = id.endsWith('Left') ? 1 : -1
       assert.ok(Array.from({ length: normals.count }, (_, i) => normals.getX(i)).some((x) => x * expected > 0.9), `${id} wheelhouse must face outward`)
     }
   } finally {
@@ -263,7 +263,7 @@ test('a satin-black side stripe runs low along the fender, door and quarter betw
     const box = new THREE.Box3()
     let front = -Infinity
     let rear = Infinity
-    for (const id of ['fenderLeft', 'doorLeft', 'quarterLeft'] as const) {
+    for (const id of ['fenderRight', 'doorRight', 'quarterRight'] as const) {
       const stripe = assembly.partObjects(id)[0]!.getObjectByName('sideStripe') as THREE.Mesh | undefined
       assert.ok(stripe, `${id} needs its side stripe`)
       assert.equal(stripe.material, assembly.materials.satinBlack)

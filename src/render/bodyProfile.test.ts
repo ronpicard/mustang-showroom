@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { DOOR_REAR_Z, REAR_AXLE_Z, TAIL_CORNER_RADIUS, TAIL_Z } from '../car/dimensions.ts'
-import { quarterHip, sectionHalfWidth, stationAt, STATIONS } from './bodyProfile.ts'
+import { quarterHip, sectionHalfWidth, SIDE_LINE_HEIGHT, stationAt, STATIONS } from './bodyProfile.ts'
 
 test('body sections curve smoothly through the sidewall bulge without overshooting', () => {
   for (const z of [54, 0, -54]) {
@@ -11,7 +11,8 @@ test('body sections curve smoothly through the sidewall bulge without overshooti
     const leftSlope = (sectionHalfWidth(s, y, false) - sectionHalfWidth(s, y - step, false)) / step
     const rightSlope = (sectionHalfWidth(s, y + step, false) - sectionHalfWidth(s, y, false)) / step
     assert.ok(Math.abs(leftSlope - rightSlope) < 0.001, `hard sidewall crease at z=${z}`)
-    const max = Math.max(s.rockerTop[0], s.bulge[0], s.belt[0])
+    // The panel's one deliberate ridge, the line along the body side, stands this far proud.
+    const max = Math.max(s.rockerTop[0], s.bulge[0], s.belt[0]) + SIDE_LINE_HEIGHT
     for (let height = s.rockerTop[1]; height < s.belt[1]; height += 0.1) {
       assert.ok(sectionHalfWidth(s, height, false) <= max + 1e-6)
     }

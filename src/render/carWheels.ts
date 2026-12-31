@@ -9,6 +9,7 @@ import {
   TIRE_WIDTH,
   WHEEL_CENTERS,
 } from '../car/dimensions.ts'
+import { loft } from './bodyProfile.ts'
 import type { CarMaterials } from './carMaterials.ts'
 import { tagPart, type PartBuild } from './partBuild.ts'
 
@@ -18,8 +19,8 @@ import { tagPart, type PartBuild } from './partBuild.ts'
  * (matching the revolve axis `THREE.LatheGeometry`/`THREE.CylinderGeometry` use natively) and X/Z
  * are the radial plane, then rotated so the spin axis lies along car space's X. Rotating by
  * +90 deg about Z sends local +Y (which we build as the outboard/visible face) to world -X, the
- * correct outward direction for the driver's (left) side; -90 deg sends it to world +X for the
- * passenger's (right) side. Local Z is untouched by a Z rotation, so it always lands on world Z
+ * correct outward direction for the passenger's (right) side; -90 deg sends it to world +X for the
+ * driver's (left) side. Local Z is untouched by a Z rotation, so it always lands on world Z
  * (the rolling direction), and local X (radius) always lands on world Y (up), which is what lets
  * one "top" / "rear" convention describe the brake caliper on both sides (see `topSign` below).
  */
@@ -47,56 +48,45 @@ const TREAD_BASE_RADIUS = TIRE_RADIUS - 0.12
 
 /** Where the bead meets the rim; a hair proud of `RIM_RADIUS` so the tyre reads as seated on it. */
 const TIRE_BEAD_RADIUS = RIM_RADIUS + 0.3
-const TIRE_TREAD_HALF_WIDTH = 3.1
+const TIRE_TREAD_HALF_WIDTH = 3.7
 const GROOVE_DEPTH = 0.1
 const GROOVE_HALF_WIDTH = 0.12
 const GROOVE_CENTER_OFFSET = 0.72
 const TREAD_BLOCK_COUNT = 56
-const TREAD_BLOCK_AXIAL_LENGTH = 0.8
+const TREAD_BLOCK_AXIAL_LENGTH = 1.9
+const TREAD_ROW_OFFSET = 2.3
 const TREAD_BLOCK_FILL = 0.68
 
 // -------------------------------------------------------------------------------------------
 // Polished five-spoke rim
 // -------------------------------------------------------------------------------------------
 
-/** The chrome lip's outer, tyre-facing edge; the rim's full axial half-width. */
-const RIM_LIP_OUTER_Y = HALF_RIM_WIDTH
-/** The gunmetal centre dish sits this far axially inboard of the lip's outer face. */
-const RIM_DISH_DEPTH = 3.7
-const RIM_DISH_Y = RIM_LIP_OUTER_Y - RIM_DISH_DEPTH
-/** Radius of the plain inboard barrel, a touch inside the tyre bead. */
-const RIM_BARREL_RADIUS = RIM_RADIUS - 1
-/** The barrel's inboard-most edge, the rim's full axial half-width on the inboard side. */
-const RIM_BARREL_INNER_Y = -HALF_RIM_WIDTH
-/** Where the centre dish meets the chrome lip's inner edge. */
-const RIM_DISH_OUTER_RADIUS = RIM_RADIUS - 2.0
-/** Where the spokes and cap meet the dish; the hub's visible radius. */
-const HUB_RADIUS = 2.2
+/** Inner radius of the deep polished lip and of the barrel behind it. */
+const BARREL_RADIUS = RIM_RADIUS - 1.15
+/** Where the polished lip gives way to the plain barrel, and the outer ends of the spokes meet it. */
+const LIP_INNER_Y = 0.7
 
 const SPOKE_COUNT = 5
 const SPOKE_ANGLE_STEP = (Math.PI * 2) / SPOKE_COUNT
-/** Spokes run from the hub out to the lip's inner edge, where they meet it. */
-const SPOKE_OUTER_RADIUS = RIM_DISH_OUTER_RADIUS
-const SPOKE_HUB_WIDTH = 2.6
-/** Spokes fan out wider toward the lip, in the Torq Thrust's straight-sided five-spoke style. */
-const SPOKE_RIM_WIDTH = 3.4
-const SPOKE_PROUD_HEIGHT = 1.1
-const SPOKE_ROUND_RADIUS = 0.2
+const SPOKE_INNER_RADIUS = 1.6
+const SPOKE_DEPTH = 1.5
+const SPOKE_STATIONS = 18
 
-const CENTER_CAP_RADIUS = 1.3
-const CENTER_CAP_Y = RIM_DISH_Y + 1.6
+const HUB_RADIUS = 2.75
+const HUB_FACE_Y = 2.35
+const CENTER_CAP_RADIUS = 1.1
 
-const LUG_NUT_COUNT = 5
-const LUG_NUT_RING_RADIUS = HUB_RADIUS + 0.35
-const LUG_NUT_RADIUS = 0.35
+const LUG_NUT_RING_RADIUS = 1.85
+const LUG_NUT_RADIUS = 0.36
 const LUG_NUT_LENGTH = 0.65
 
 // -------------------------------------------------------------------------------------------
 // Brakes
 // -------------------------------------------------------------------------------------------
 
-/** Both brake assemblies sit this far axially inboard of the wheel's inner (inboard) tyre face. */
-const BRAKE_INBOARD_OFFSET = 1.5
+/** How far inboard of the wheel's centre each brake sits: inside the barrel, just behind the spokes. */
+const FRONT_BRAKE_INSET = 1.7
+const REAR_BRAKE_INSET = 2.2
 
 const FRONT_DISC_RADIUS = FRONT_DISC_DIAMETER / 2
 const FRONT_DISC_THICKNESS = 0.5
@@ -108,18 +98,18 @@ const FRONT_DISC_VANE_TANGENTIAL_WIDTH = 0.5
 const FRONT_DISC_VANE_INNER_RADIUS = FRONT_DISC_RADIUS - FRONT_DISC_VANE_RADIAL_LENGTH
 
 /** Caliper box: length along the radial axis, height along the axial axis, width tangentially. */
-const CALIPER_RADIAL_LENGTH = 4
+const CALIPER_RADIAL_LENGTH = 3.4
 const CALIPER_AXIAL_HEIGHT = FRONT_DISC_VANE_GAP + FRONT_DISC_THICKNESS * 2 + 1
 const CALIPER_TANGENTIAL_WIDTH = 2.2
 /** How far out (radially) and back (axially, toward the tail) the caliper sits on the rotor. */
 const CALIPER_RADIAL_OFFSET = FRONT_DISC_RADIUS - 1.2
-const CALIPER_REAR_OFFSET = FRONT_DISC_RADIUS * 0.6
+const CALIPER_REAR_OFFSET = 1.5
 
 const HUB_BRAKE_RADIUS = 3
 const HUB_BRAKE_LENGTH = 2
 const STUD_COUNT = 5
 const STUD_RADIUS = 0.35
-const STUD_LENGTH = 1.8
+const STUD_LENGTH = 0.8
 const STUD_RING_RADIUS = HUB_BRAKE_RADIUS + 1.2
 
 const REAR_DRUM_RADIUS = REAR_DRUM_DIAMETER / 2
@@ -241,7 +231,7 @@ function buildTireGeometry(): THREE.BufferGeometry {
     TREAD_BLOCK_AXIAL_LENGTH,
     TREAD_BLOCK_HEIGHT,
     TREAD_BASE_RADIUS,
-    -1.48,
+    -TREAD_ROW_OFFSET,
   )
   const secondRow = ringOfBoxes(
     TREAD_BLOCK_COUNT,
@@ -249,7 +239,7 @@ function buildTireGeometry(): THREE.BufferGeometry {
     TREAD_BLOCK_AXIAL_LENGTH,
     TREAD_BLOCK_HEIGHT,
     TREAD_BASE_RADIUS,
-    1.48,
+    TREAD_ROW_OFFSET,
   )
   for (const block of secondRow) block.rotateY(Math.PI / TREAD_BLOCK_COUNT)
   return mergeGeometries(forMerge([body, ...firstRow, ...secondRow]))
@@ -284,76 +274,91 @@ function buildTireLetterGeometry(): THREE.BufferGeometry {
 // Rim geometry
 // -------------------------------------------------------------------------------------------
 
-/** Chrome: the polished outer lip (with its rolled bead), the centre cap and the lug nuts. */
+/**
+ * Chrome: the deep polished lip, rolled over at its outer edge, the centre cap and the lug nuts.
+ * The lip's profile runs from the rim inward and back, so its faces point at the viewer.
+ */
 function buildChromeGeometry(): THREE.BufferGeometry {
   const lip = new THREE.LatheGeometry(
     [
-      new THREE.Vector2(RIM_RADIUS - 2.0, RIM_LIP_OUTER_Y - 1.6),
-      new THREE.Vector2(RIM_RADIUS - 1.3, RIM_LIP_OUTER_Y - 1.2),
-      new THREE.Vector2(RIM_RADIUS - 0.5, RIM_LIP_OUTER_Y - 0.6),
-      new THREE.Vector2(RIM_RADIUS, RIM_LIP_OUTER_Y - 0.25),
-      new THREE.Vector2(RIM_RADIUS - 0.15, RIM_LIP_OUTER_Y),
-    ],
+      [RIM_RADIUS + 0.28, HALF_RIM_WIDTH - 0.3],
+      [RIM_RADIUS + 0.22, HALF_RIM_WIDTH + 0.02],
+      [RIM_RADIUS, HALF_RIM_WIDTH + 0.14],
+      [RIM_RADIUS - 0.25, HALF_RIM_WIDTH + 0.04],
+      [RIM_RADIUS - 0.55, HALF_RIM_WIDTH - 0.35],
+      [RIM_RADIUS - 0.9, HALF_RIM_WIDTH - 0.75],
+      [BARREL_RADIUS + 0.08, HALF_RIM_WIDTH - 1.4],
+      [BARREL_RADIUS, LIP_INNER_Y],
+    ].map(([radius, y]) => new THREE.Vector2(radius, y)),
     LATHE_SEGMENTS,
   )
-
-  const cap = new THREE.SphereGeometry(CENTER_CAP_RADIUS, 20, 10, 0, Math.PI * 2, 0, Math.PI / 2)
-  cap.translate(0, CENTER_CAP_Y, 0)
-
-  const lugNuts: THREE.BufferGeometry[] = []
-  for (let i = 0; i < LUG_NUT_COUNT; i += 1) {
-    const angle = i * SPOKE_ANGLE_STEP + SPOKE_ANGLE_STEP / 2
-    const lug = new THREE.CylinderGeometry(LUG_NUT_RADIUS, LUG_NUT_RADIUS, LUG_NUT_LENGTH, 6)
-    lug.translate(
-      LUG_NUT_RING_RADIUS * Math.cos(angle),
-      CENTER_CAP_Y - CENTER_CAP_RADIUS * 0.3,
-      LUG_NUT_RING_RADIUS * Math.sin(angle),
-    )
-    lugNuts.push(lug)
-  }
-
+  const cap = new THREE.LatheGeometry(
+    [
+      [CENTER_CAP_RADIUS, HUB_FACE_Y - 0.1],
+      [CENTER_CAP_RADIUS, HUB_FACE_Y + 0.55],
+      [CENTER_CAP_RADIUS - 0.12, HUB_FACE_Y + 0.75],
+      [CENTER_CAP_RADIUS - 0.4, HUB_FACE_Y + 0.86],
+      [0, HUB_FACE_Y + 0.95],
+    ].map(([radius, y]) => new THREE.Vector2(radius, y)),
+    32,
+  )
+  const lugNuts = Array.from({ length: SPOKE_COUNT }, (_, i) => {
+    const angle = (i + 0.5) * SPOKE_ANGLE_STEP
+    const lug = new THREE.CylinderGeometry(LUG_NUT_RADIUS * 0.8, LUG_NUT_RADIUS, LUG_NUT_LENGTH, 6)
+    lug.translate(LUG_NUT_RING_RADIUS * Math.cos(angle), HUB_FACE_Y + LUG_NUT_LENGTH / 2 - 0.05, LUG_NUT_RING_RADIUS * Math.sin(angle))
+    return lug
+  })
   return mergeGeometries(forMerge([lip, cap, ...lugNuts]))
 }
 
-/** Gunmetal: the recessed centre dish and the five straight, tapered Torq Thrust-style spokes. */
-function buildSpokesGeometry(): THREE.BufferGeometry {
-  const dish = new THREE.LatheGeometry(
-    [
-      new THREE.Vector2(HUB_RADIUS, RIM_DISH_Y),
-      new THREE.Vector2(HUB_RADIUS + 0.6, RIM_DISH_Y + 0.35),
-      new THREE.Vector2(RIM_DISH_OUTER_RADIUS, RIM_DISH_Y + 0.5),
-    ],
-    LATHE_SEGMENTS,
-  )
-
-  const outline = new THREE.Shape()
-  outline.moveTo(HUB_RADIUS - 0.2, -SPOKE_HUB_WIDTH / 2)
-  outline.lineTo(SPOKE_OUTER_RADIUS, -SPOKE_RIM_WIDTH / 2)
-  outline.lineTo(SPOKE_OUTER_RADIUS, SPOKE_RIM_WIDTH / 2)
-  outline.lineTo(HUB_RADIUS - 0.2, SPOKE_HUB_WIDTH / 2)
-  outline.closePath()
-  const oneSpoke = new THREE.ExtrudeGeometry(outline, {
-    depth: SPOKE_PROUD_HEIGHT, bevelEnabled: true, bevelThickness: SPOKE_ROUND_RADIUS,
-    bevelSize: SPOKE_ROUND_RADIUS, bevelSegments: 3, steps: 1,
+/**
+ * One spoke, running out along +X. It leaves the hub high, dips as it crosses the barrel and
+ * meets the lip square on, with a crowned face, rounded shoulders and a flare at both ends where
+ * the casting would be filleted.
+ */
+function spokeGeometry(): THREE.BufferGeometry {
+  const rows = Array.from({ length: SPOKE_STATIONS + 1 }, (_, i) => {
+    const t = i / SPOKE_STATIONS
+    const radius = THREE.MathUtils.lerp(SPOKE_INNER_RADIUS, BARREL_RADIUS + 0.12, t)
+    const flare = 0.55 * Math.exp(-(((1 - t) / 0.1) ** 2)) + 0.3 * Math.exp(-((t / 0.22) ** 2))
+    const half = THREE.MathUtils.lerp(1.06, 1.24, t) + flare
+    const face = THREE.MathUtils.lerp(HUB_FACE_Y - 0.1, 1.35, Math.sin((Math.min(t / 0.75, 1) * Math.PI) / 2)) + 0.12 * flare
+    // Around the section, clockwise seen from the lip: across the crowned face, then under it.
+    const section: readonly (readonly [number, number])[] = [
+      [-1, -SPOKE_DEPTH], [-1, -0.62], [-0.95, -0.34], [-0.82, -0.14], [-0.55, -0.02], [0, 0.1],
+      [0.55, -0.02], [0.82, -0.14], [0.95, -0.34], [1, -0.62], [1, -SPOKE_DEPTH], [-1, -SPOKE_DEPTH],
+    ]
+    return section.map(([across, height]) => new THREE.Vector3(radius, face + height, across * half))
   })
-  oneSpoke.rotateX(-Math.PI / 2)
-  oneSpoke.translate(0, RIM_DISH_Y + 0.4, 0)
-  const spokes: THREE.BufferGeometry[] = []
-  for (let i = 0; i < SPOKE_COUNT; i += 1) {
-    const spoke = oneSpoke.clone()
-    spoke.rotateY(i * SPOKE_ANGLE_STEP)
-    spokes.push(spoke)
-  }
-
-  return mergeGeometries(forMerge([dish, ...spokes]))
+  return loft(rows)
 }
 
-/** The plain inboard barrel, hidden behind the tyre's inboard sidewall. */
+/** Gunmetal: the hub and five cast spokes, in the straight, tapered style of a Torq Thrust. */
+function buildSpokesGeometry(): THREE.BufferGeometry {
+  const hub = new THREE.LatheGeometry(
+    [
+      [HUB_RADIUS - 0.2, -0.2],
+      [HUB_RADIUS, 0.6],
+      [HUB_RADIUS - 0.1, HUB_FACE_Y - 0.45],
+      [HUB_RADIUS - 0.35, HUB_FACE_Y - 0.1],
+      [HUB_RADIUS - 0.7, HUB_FACE_Y],
+      [0, HUB_FACE_Y],
+    ].map(([radius, y]) => new THREE.Vector2(radius, y)),
+    48,
+  )
+  const oneSpoke = spokeGeometry()
+  const spokes = Array.from({ length: SPOKE_COUNT }, (_, i) => oneSpoke.clone().rotateY(i * SPOKE_ANGLE_STEP))
+  return mergeGeometries(forMerge([hub, ...spokes]))
+}
+
+/** The plain barrel: its inside shows between the spokes, its outside when a wheel comes off. */
 function buildBarrelGeometry(): THREE.BufferGeometry {
-  const height = RIM_DISH_Y - RIM_BARREL_INNER_Y
-  const barrel = new THREE.CylinderGeometry(RIM_BARREL_RADIUS, RIM_BARREL_RADIUS, height, 32)
-  barrel.translate(0, (RIM_DISH_Y + RIM_BARREL_INNER_Y) / 2, 0)
-  return barrel
+  const lathe = (points: readonly (readonly [number, number])[]) =>
+    new THREE.LatheGeometry(points.map(([radius, y]) => new THREE.Vector2(radius, y)), 48)
+  return mergeGeometries([
+    lathe([[BARREL_RADIUS, LIP_INNER_Y], [BARREL_RADIUS - 0.25, -1], [BARREL_RADIUS - 0.15, -HALF_RIM_WIDTH]]),
+    lathe([[BARREL_RADIUS - 0.15, -HALF_RIM_WIDTH], [RIM_RADIUS + 0.2, -HALF_RIM_WIDTH], [BARREL_RADIUS + 0.2, -2.6], [BARREL_RADIUS + 0.2, LIP_INNER_Y + 2]]),
+  ])
 }
 
 // -------------------------------------------------------------------------------------------
@@ -404,8 +409,8 @@ function buildFrontDiscGeometry(): THREE.BufferGeometry {
 }
 
 function buildFrontBrakeHardwareGeometry(mirrored: boolean): THREE.BufferGeometry {
-  // Local +X lands on world +Y (up) for a mirrored (left-side) assembly, and -X lands on +Y for
-  // the right side (see the file header) — this picks the sign that puts the caliper on top.
+  // Local +X lands on world +Y (up) for a mirrored (passenger-side) assembly, and -X lands on +Y for
+  // the driver's side (see the file header) — this picks the sign that puts the caliper on top.
   const topSign = mirrored ? 1 : -1
 
   const caliper = new THREE.BoxGeometry(CALIPER_RADIAL_LENGTH, CALIPER_AXIAL_HEIGHT, CALIPER_TANGENTIAL_WIDTH)
@@ -441,7 +446,7 @@ function buildFrontBrake(
   group.add(rotor, hardware)
 
   orientForSide(group, mirrored)
-  const inboardX = wheelCenter[0] - Math.sign(wheelCenter[0]) * (HALF_TIRE_WIDTH + BRAKE_INBOARD_OFFSET)
+  const inboardX = wheelCenter[0] - Math.sign(wheelCenter[0]) * FRONT_BRAKE_INSET
   group.position.set(inboardX, wheelCenter[1], wheelCenter[2])
   return group
 }
@@ -460,6 +465,8 @@ function buildRearDrumGeometry(): THREE.BufferGeometry {
       new THREE.Vector2(REAR_BACKING_PLATE_RADIUS, -halfWidth),
       new THREE.Vector2(REAR_DRUM_RADIUS, -halfWidth + 0.3),
       new THREE.Vector2(REAR_DRUM_RADIUS, halfWidth),
+      new THREE.Vector2(REAR_DRUM_RADIUS - 0.5, halfWidth + 0.2),
+      new THREE.Vector2(0, halfWidth + 0.2),
     ],
     BRAKE_LATHE_SEGMENTS,
   )
@@ -477,7 +484,7 @@ function buildRearBrake(
   group.add(drum)
 
   orientForSide(group, mirrored)
-  const inboardX = wheelCenter[0] - Math.sign(wheelCenter[0]) * (HALF_TIRE_WIDTH + BRAKE_INBOARD_OFFSET)
+  const inboardX = wheelCenter[0] - Math.sign(wheelCenter[0]) * REAR_BRAKE_INSET
   group.position.set(inboardX, wheelCenter[1], wheelCenter[2])
   return group
 }
@@ -489,33 +496,33 @@ function buildRearBrake(
 export function buildWheels(materials: CarMaterials): PartBuild[] {
   const wheelFrontLeft = buildWheel(
     materials,
-    true,
+    false,
     WHEEL_CENTERS.wheelFrontLeft,
     'wheelFrontLeft',
   )
   const wheelFrontRight = buildWheel(
     materials,
-    false,
+    true,
     WHEEL_CENTERS.wheelFrontRight,
     'wheelFrontRight',
   )
   const wheelRearLeft = buildWheel(
     materials,
-    true,
+    false,
     WHEEL_CENTERS.wheelRearLeft,
     'wheelRearLeft',
   )
   const wheelRearRight = buildWheel(
     materials,
-    false,
+    true,
     WHEEL_CENTERS.wheelRearRight,
     'wheelRearRight',
   )
 
-  const frontBrakeLeft = buildFrontBrake(materials, true, WHEEL_CENTERS.wheelFrontLeft)
-  const frontBrakeRight = buildFrontBrake(materials, false, WHEEL_CENTERS.wheelFrontRight)
-  const rearBrakeLeft = buildRearBrake(materials, true, WHEEL_CENTERS.wheelRearLeft)
-  const rearBrakeRight = buildRearBrake(materials, false, WHEEL_CENTERS.wheelRearRight)
+  const frontBrakeLeft = buildFrontBrake(materials, false, WHEEL_CENTERS.wheelFrontLeft)
+  const frontBrakeRight = buildFrontBrake(materials, true, WHEEL_CENTERS.wheelFrontRight)
+  const rearBrakeLeft = buildRearBrake(materials, false, WHEEL_CENTERS.wheelRearLeft)
+  const rearBrakeRight = buildRearBrake(materials, true, WHEEL_CENTERS.wheelRearRight)
 
   return [
     { id: 'wheelFrontLeft', objects: [tagPart(wheelFrontLeft, 'wheelFrontLeft')] },
@@ -524,11 +531,11 @@ export function buildWheels(materials: CarMaterials): PartBuild[] {
     { id: 'wheelRearRight', objects: [tagPart(wheelRearRight, 'wheelRearRight')] },
     {
       id: 'frontBrakes',
-      objects: [tagPart(frontBrakeLeft, 'frontBrakes'), tagPart(frontBrakeRight, 'frontBrakes')],
+      objects: [tagPart(frontBrakeRight, 'frontBrakes'), tagPart(frontBrakeLeft, 'frontBrakes')],
     },
     {
       id: 'rearBrakes',
-      objects: [tagPart(rearBrakeLeft, 'rearBrakes'), tagPart(rearBrakeRight, 'rearBrakes')],
+      objects: [tagPart(rearBrakeRight, 'rearBrakes'), tagPart(rearBrakeLeft, 'rearBrakes')],
     },
   ]
 }

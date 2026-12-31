@@ -4,8 +4,8 @@ import type { PaintInfo } from '../car/types.ts'
 /**
  * Every material the car is built from, shared by all the builders so the whole car changes
  * paint together and the engine can swap in highlight variants per mesh. The showroom's
- * environment map is applied by the engine through `scene.environment`, so nothing here sets
- * `envMap` directly; `envMapIntensity` is tuned per material instead.
+ * environment map is not known here: the engine sets it as each material's `envMap`, and
+ * `envMapIntensity` tunes it per material.
  *
  * Colours are sRGB hex converted by three.js's colour management (the default in 0.186).
  */
@@ -14,7 +14,7 @@ export interface CarMaterials {
   /** Body colour. `setPaint` retunes it; never replace the object, the builders hold references. */
   paint: THREE.MeshPhysicalMaterial
   /** Satin black for the black-out tail panel, hood scoop underside and Mach 1 trim. */
-  satinBlack: THREE.MeshStandardMaterial
+  satinBlack: THREE.MeshPhysicalMaterial
   chrome: THREE.MeshStandardMaterial
   /** Gloss black plastic and paint: grille mesh, mirror bases, wiper arms. */
   blackTrim: THREE.MeshStandardMaterial
@@ -63,8 +63,8 @@ export interface CarMaterials {
 }
 
 const HEADLIGHT_ON_COLOR = 0xfff2d0
-const HEADLIGHT_ON_INTENSITY = 6
-const TAILLIGHT_ON_INTENSITY = 2.2
+const HEADLIGHT_ON_INTENSITY = 9
+const TAILLIGHT_ON_INTENSITY = 1.3
 
 const TEXTURE_SIZE = 64
 
@@ -130,6 +130,10 @@ function makeTireLetterTexture(): THREE.CanvasTexture | null {
   const ctx = canvas.getContext('2d')
   if (!ctx) return null
   ctx.clearRect(0, 0, canvas.width, canvas.height)
+  // The strip's upper edge lies towards the hub, so the words are drawn upside down on it: they
+  // then stand upright at the top of the tyre.
+  ctx.translate(canvas.width, canvas.height)
+  ctx.rotate(Math.PI)
   ctx.fillStyle = '#ffffff'
   ctx.font = 'bold 96px sans-serif'
   ctx.textAlign = 'center'
@@ -150,8 +154,38 @@ function makeTireLetterTexture(): THREE.CanvasTexture | null {
   return texture
 }
 
+/**
+ * Tilts the base coat's normal in cells a few hundredths of an inch across, under a lacquer that
+ * stays smooth, so metallic paint sparkles when the camera is near. It fades out with distance,
+ * before the cells get smaller than a pixel and start to shimmer.
+ */
+function addMetallicFlake(material: THREE.MeshPhysicalMaterial, amount: { value: number }): void {
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.flakeAmount = amount
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vFlakePosition;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFlakePosition = position;')
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+        varying vec3 vFlakePosition;
+        uniform float flakeAmount;
+        vec3 flakeHash(vec3 p) {
+          p = fract(p * vec3(0.1031, 0.1030, 0.0973));
+          p += dot(p, p.yxz + 33.33);
+          return fract((p.xxy + p.yxx) * p.zyx);
+        }`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        float flakeSize = length(fwidth(vFlakePosition)) * 26.0;
+        float flakeFade = flakeAmount * (1.0 - smoothstep(0.5, 1.6, flakeSize));
+        if (flakeFade > 0.0) {
+          vec3 tilt = flakeHash(floor(vFlakePosition * 26.0) + 400.0) - 0.5;
+          normal = normalize(normal + tilt * 0.34 * flakeFade);
+        }`)
+  }
+  material.customProgramCacheKey = () => 'metallic-flake'
+}
+
 export function createCarMaterials(): CarMaterials {
-  const paintMicrotexture = makeMicrotexture(11, 0.97, 0.035, 4)
   const rubberMicrotexture = makeMicrotexture(23, 0.91, 0.12, 6)
   const castMicrotexture = makeMicrotexture(37, 0.91, 0.11, 5)
   const vinylMicrotexture = makeMicrotexture(41, 0.94, 0.08, 6)
@@ -159,61 +193,52 @@ export function createCarMaterials(): CarMaterials {
   const woodgrainMap = makeSurfaceTexture((x, y) => {
     const across = x / TEXTURE_SIZE
     const along = y / TEXTURE_SIZE
-    const wave = across * 7 + 0.13 * Math.sin(along * Math.PI * 2)
-      + 0.045 * Math.sin(along * Math.PI * 4)
-    const grain = Math.sin(wave * Math.PI * 2) * 0.5
-      + Math.sin(wave * Math.PI * 6) * 0.16
-      + (seededNoise(x, y, 67) - 0.5) * 0.08
-    return [Math.round(112 + 30 * grain), Math.round(65 + 19 * grain), Math.round(34 + 10 * grain)]
+    const wave = across * 5 + 0.22 * Math.sin(along * Math.PI * 2) * Math.sin(across * Math.PI * 2)
+      + 0.05 * Math.sin(along * Math.PI * 6)
+    const grain = Math.sin(wave * Math.PI * 2) * 0.35
+      + Math.sin(wave * Math.PI * 10) * 0.22
+      + Math.sin(across * Math.PI * 74 + along * 3) * 0.12
+      + (seededNoise(x, y, 67) - 0.5) * 0.16
+    return [Math.round(88 + 26 * grain), Math.round(46 + 16 * grain), Math.round(24 + 9 * grain)]
   }, 2, 1, THREE.SRGBColorSpace)
-  const textures: THREE.Texture[] = [paintMicrotexture, rubberMicrotexture, castMicrotexture, vinylMicrotexture, carpetMicrotexture, woodgrainMap]
+  const textures: THREE.Texture[] = [rubberMicrotexture, castMicrotexture, vinylMicrotexture, carpetMicrotexture, woodgrainMap]
 
   const paint = new THREE.MeshPhysicalMaterial({
     color: 0x2a2c30,
-    metalness: 0.05,
-    roughness: 0.26,
-    roughnessMap: paintMicrotexture,
+    metalness: 0,
+    roughness: 0.5,
     clearcoat: 1,
-    clearcoatRoughness: 0.12,
-    envMapIntensity: 1.0,
+    clearcoatRoughness: 0.025,
     side: THREE.DoubleSide,
   })
-  const satinBlack = new THREE.MeshStandardMaterial({ color: 0x050507, roughness: 0.75, metalness: 0.05, side: THREE.DoubleSide })
-  const chrome = new THREE.MeshStandardMaterial({
-    color: 0xf2f4f6,
-    metalness: 1,
-    roughness: 0.16,
-    envMapIntensity: 1.0,
+  const flake = { value: 0 }
+  addMetallicFlake(paint, flake)
+  const satinBlack = new THREE.MeshPhysicalMaterial({
+    color: 0x070708, roughness: 0.62, metalness: 0, specularIntensity: 0.55, clearcoat: 0.22, clearcoatRoughness: 0.4, side: THREE.DoubleSide,
   })
-  const blackTrim = new THREE.MeshStandardMaterial({ color: 0x0c0c0e, roughness: 0.32, metalness: 0.15 })
+  const chrome = new THREE.MeshStandardMaterial({ color: 0xe9ebee, metalness: 1, roughness: 0.055 })
+  const blackTrim = new THREE.MeshStandardMaterial({ color: 0x0b0b0d, roughness: 0.34, metalness: 0 })
   const rubber = new THREE.MeshStandardMaterial({
     color: 0x141416, roughness: 0.92, roughnessMap: rubberMicrotexture,
     bumpMap: rubberMicrotexture, bumpScale: 0.025, metalness: 0,
   })
-  // Tinted, alpha-blended glass rather than physical transmission: in a dark showroom the
-  // panes read as dark glass with sharp reflections, and it stays cheap and stable from inside
-  // the cabin, where transmission's blurred background pass turns the view into haze.
-  const glass = new THREE.MeshPhysicalMaterial({
-    color: 0x283a34,
-    metalness: 0,
-    roughness: 0.04,
-    clearcoat: 1,
-    clearcoatRoughness: 0.03,
+  // Clear materials draw their reflections at full strength over what is behind them, then dim
+  // what is behind by their opacity. Ordinary blending would fade the reflections too, and real
+  // transmission would draw the whole scene a second time.
+  const clear = {
     transparent: true,
-    opacity: 0.3,
-    envMapIntensity: 0.9,
-    side: THREE.DoubleSide,
     depthWrite: false,
+    blending: THREE.CustomBlending,
+    blendSrc: THREE.OneFactor,
+    blendDst: THREE.OneMinusSrcAlphaFactor,
+    blendSrcAlpha: THREE.OneFactor,
+    blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
+  } as const
+  const glass = new THREE.MeshPhysicalMaterial({
+    ...clear, color: 0x040605, metalness: 0, roughness: 0.02, opacity: 0.42, envMapIntensity: 0.55, side: THREE.DoubleSide,
   })
   const headlightLens = new THREE.MeshPhysicalMaterial({
-    color: 0xffffff,
-    metalness: 0,
-    roughness: 0.08,
-    transmission: 0.9,
-    thickness: 0.2,
-    transparent: true,
-    depthWrite: false,
-    envMapIntensity: 1.3,
+    ...clear, color: 0x0c0d0e, metalness: 0, roughness: 0.04, opacity: 0.1,
   })
   const headlightBulb = new THREE.MeshStandardMaterial({
     color: 0xd8dde2,
@@ -223,24 +248,16 @@ export function createCarMaterials(): CarMaterials {
     emissiveIntensity: 0,
   })
   const taillightLens = new THREE.MeshPhysicalMaterial({
-    color: 0x9c0a12,
+    color: 0x8f0610,
     metalness: 0,
-    roughness: 0.2,
-    transmission: 0.35,
-    thickness: 0.5,
-    transparent: true,
-    emissive: 0xff1a1a,
+    roughness: 0.35,
+    clearcoat: 1,
+    clearcoatRoughness: 0.05,
+    emissive: 0xff1410,
     emissiveIntensity: 0,
-    envMapIntensity: 1,
   })
   const amberLens = new THREE.MeshPhysicalMaterial({
-    color: 0xd86a10,
-    metalness: 0,
-    roughness: 0.25,
-    transmission: 0.3,
-    thickness: 0.4,
-    transparent: true,
-    envMapIntensity: 1,
+    color: 0xc25408, metalness: 0, roughness: 0.35, clearcoat: 1, clearcoatRoughness: 0.05,
   })
   const vinyl = new THREE.MeshStandardMaterial({
     color: 0x151416, roughness: 0.78, roughnessMap: vinylMicrotexture,
@@ -257,10 +274,10 @@ export function createCarMaterials(): CarMaterials {
     color: 0x3a3d40, roughness: 0.72, roughnessMap: castMicrotexture,
     bumpMap: castMicrotexture, bumpScale: 0.02, metalness: 0.6,
   })
-  const aluminium = new THREE.MeshStandardMaterial({ color: 0xb4b8bc, roughness: 0.45, metalness: 0.9 })
-  const wheelSpoke = new THREE.MeshStandardMaterial({ color: 0x8e9296, metalness: 0.7, roughness: 0.38, envMapIntensity: 1.0 })
+  const aluminium = new THREE.MeshStandardMaterial({ color: 0xc3c6ca, roughness: 0.34, metalness: 1 })
+  const wheelSpoke = new THREE.MeshStandardMaterial({ color: 0x6d7176, metalness: 0.9, roughness: 0.36 })
   const steelDark = new THREE.MeshStandardMaterial({ color: 0x27292c, roughness: 0.62, metalness: 0.7 })
-  const steelBright = new THREE.MeshStandardMaterial({ color: 0x8c9196, roughness: 0.33, metalness: 0.95 })
+  const steelBright = new THREE.MeshStandardMaterial({ color: 0x9da2a7, roughness: 0.28, metalness: 1 })
   const brakeRotor = new THREE.MeshStandardMaterial({ color: 0x74787c, roughness: 0.5, metalness: 0.9 })
   const radiatorCore = new THREE.MeshStandardMaterial({ color: 0x1e2124, roughness: 0.85, metalness: 0.5 })
   const underbody = new THREE.MeshStandardMaterial({ color: 0x1a1a1c, roughness: 0.95, metalness: 0.1 })
@@ -338,11 +355,12 @@ export function createCarMaterials(): CarMaterials {
     tireLetter,
     setPaint(info: PaintInfo) {
       paint.color.set(info.hex)
-      // Keep both solid and metallic finishes deep and glossy beneath the clearcoat.
+      // A solid colour is a matt base under clear lacquer; a metallic one is a base that glows
+      // where it faces the light and falls away at the edges, with flake in it up close.
       const metallic = THREE.MathUtils.clamp(info.metallic, 0, 1)
-      paint.metalness = 0.05 + 0.75 * metallic
-      paint.roughness = 0.26 + 0.02 * metallic
-      paint.needsUpdate = true
+      paint.metalness = 0.75 * metallic
+      paint.roughness = THREE.MathUtils.lerp(0.55, 0.4, metallic)
+      flake.value = metallic
     },
     setLights(on: boolean) {
       headlightBulb.emissiveIntensity = on ? HEADLIGHT_ON_INTENSITY : 0

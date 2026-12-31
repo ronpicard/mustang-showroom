@@ -12,12 +12,10 @@ import {
 /**
  * The parts catalogue: every part the showroom can name, highlight, explode and describe.
  * Directions are in car space (see `types.ts`); `explode.distance` is inches at full explode.
- * Parts whose builder returns a left and a right object (`mirrored`) explode with the X
- * component of `direction` flipped for the left-hand object.
+ * Parts whose builder returns one object per side (`mirrored`) give the direction for the +X one;
+ * its X component is flipped for the other.
  */
 
-const FRONT_THREE_QUARTER: Vec3 = [-0.66, 0.4, 0.64]
-const REAR_THREE_QUARTER: Vec3 = [-0.66, 0.4, -0.64]
 const FROM_ABOVE_FRONT: Vec3 = [-0.2, 0.85, 0.5]
 const FROM_LOW_SIDE: Vec3 = [-0.92, -0.2, 0.33]
 const FROM_LOW_REAR: Vec3 = [-0.6, -0.25, -0.75]
@@ -83,8 +81,8 @@ const DRAFTS: readonly PartDraft[] = [
       { label: 'Fixing', value: 'Bolted' },
       { label: 'Carries', value: 'Outer headlight' },
     ],
-    explode: { direction: [-1, 0.35, 0.3], distance: 26, order: 0.2 },
-    focus: { direction: FRONT_THREE_QUARTER },
+    explode: { direction: [1, 0.35, 0.3], distance: 26, order: 0.2 },
+    focus: { direction: [0.66, 0.4, 0.64] },
   },
   {
     id: 'fenderRight',
@@ -96,8 +94,8 @@ const DRAFTS: readonly PartDraft[] = [
       { label: 'Fixing', value: 'Bolted' },
       { label: 'Carries', value: 'Outer headlight' },
     ],
-    explode: { direction: [1, 0.35, 0.3], distance: 26, order: 0.2 },
-    focus: { direction: [0.66, 0.4, 0.64] },
+    explode: { direction: [-1, 0.35, 0.3], distance: 26, order: 0.2 },
+    focus: { direction: [-0.66, 0.4, 0.64] },
   },
   {
     id: 'doorLeft',
@@ -105,25 +103,6 @@ const DRAFTS: readonly PartDraft[] = [
     group: 'body',
     description:
       "The Mustang's doors are long, as a two-door coupe's must be, and hinge at the A-pillar. Inside are the frameless door glass and its winder mechanism; outside, the flush push-button handle and the racing mirror. The driver's door also carries the lock and, on a Mach 1, a courtesy lamp in its trim panel.",
-    specs: [
-      { label: 'Length', value: '41 in' },
-      { label: 'Hinge', value: 'Front, at the A-pillar' },
-      { label: 'Glass', value: 'Frameless, wind-down' },
-    ],
-    explode: { direction: [-1, 0.2, 0], distance: 32, order: 0.25 },
-    hinge: {
-      pivot: [-BODY_HALF_WIDTH + 1, (BELT_Y + 12) / 2, DOOR_FRONT_Z],
-      axis: [0, 1, 0],
-      openAngle: 1.0,
-    },
-    focus: { direction: [-0.9, 0.3, 0.3] },
-  },
-  {
-    id: 'doorRight',
-    name: 'Door, passenger side',
-    group: 'body',
-    description:
-      'The passenger door mirrors the driver door: hinged at the front, frameless glass, and a push-button handle. With both doors open you can see how thin the B-pillar is on the fastback; the door glass and the quarter glass nearly meet.',
     specs: [
       { label: 'Length', value: '41 in' },
       { label: 'Hinge', value: 'Front, at the A-pillar' },
@@ -138,6 +117,25 @@ const DRAFTS: readonly PartDraft[] = [
     focus: { direction: [0.9, 0.3, 0.3] },
   },
   {
+    id: 'doorRight',
+    name: 'Door, passenger side',
+    group: 'body',
+    description:
+      'The passenger door mirrors the driver door: hinged at the front, frameless glass, and a push-button handle. With both doors open you can see how thin the B-pillar is on the fastback; the door glass and the quarter glass nearly meet.',
+    specs: [
+      { label: 'Length', value: '41 in' },
+      { label: 'Hinge', value: 'Front, at the A-pillar' },
+      { label: 'Glass', value: 'Frameless, wind-down' },
+    ],
+    explode: { direction: [-1, 0.2, 0], distance: 32, order: 0.25 },
+    hinge: {
+      pivot: [-BODY_HALF_WIDTH + 1, (BELT_Y + 12) / 2, DOOR_FRONT_Z],
+      axis: [0, 1, 0],
+      openAngle: 1.0,
+    },
+    focus: { direction: [-0.9, 0.3, 0.3] },
+  },
+  {
     id: 'quarterLeft',
     name: 'Quarter panel, driver side',
     group: 'body',
@@ -147,21 +145,21 @@ const DRAFTS: readonly PartDraft[] = [
       { label: 'Fixing', value: 'Welded' },
       { label: 'Carries', value: 'Quarter scoop, quarter glass' },
     ],
-    explode: { direction: [-1, 0.3, -0.2], distance: 26, order: 0.3 },
-    focus: { direction: REAR_THREE_QUARTER },
+    explode: { direction: [1, 0.3, -0.2], distance: 26, order: 0.3 },
+    focus: { direction: [0.66, 0.4, -0.64] },
   },
   {
     id: 'quarterRight',
     name: 'Quarter panel, passenger side',
     group: 'body',
     description:
-      'The passenger-side quarter panel, welded to the shell like its twin, with the kick-up, the C-pillar and the simulated scoop. Behind it, inside the trunk, is the fuel filler that feeds the tank under the trunk floor.',
+      'The passenger-side quarter panel, welded to the shell like its twin, with the kick-up, the C-pillar and the simulated scoop. Behind it, inside the trunk, sit the wheelhouse and the tank under the trunk floor.',
     specs: [
       { label: 'Fixing', value: 'Welded' },
       { label: 'Carries', value: 'Quarter scoop, quarter glass' },
     ],
-    explode: { direction: [1, 0.3, -0.2], distance: 26, order: 0.3 },
-    focus: { direction: [0.66, 0.4, -0.64] },
+    explode: { direction: [-1, 0.3, -0.2], distance: 26, order: 0.3 },
+    focus: { direction: [-0.66, 0.4, -0.64] },
   },
   {
     id: 'trunkLid',
@@ -462,14 +460,14 @@ const DRAFTS: readonly PartDraft[] = [
     name: 'Front wheel, driver side',
     group: 'wheels',
     description:
-      'A 17 x 8 polished five-spoke wheel in the American Racing Torq Thrust style: a deep machined lip around a gunmetal dish, with a small polished centre cap. Wrapped in a low-profile 245/45R17 tyre with a plain black sidewall.',
+      'A 17 x 8 polished five-spoke wheel in the American Racing Torq Thrust style: a deep machined lip around a gunmetal dish, with a small polished centre cap. Wrapped in a low-profile 245/45R17 tyre with raised white lettering.',
     specs: [
       { label: 'Wheel', value: '17 x 8 polished five-spoke' },
       { label: 'Tyre', value: '245/45R17' },
       { label: 'Diameter', value: '26 in' },
     ],
-    explode: { direction: [-1, 0, 0], distance: 30, order: 0.4 },
-    focus: { direction: [-1, 0.15, 0.25], distanceFactor: 2.6 },
+    explode: { direction: [1, 0, 0], distance: 30, order: 0.4 },
+    focus: { direction: [1, 0.15, 0.25], distanceFactor: 2.6 },
   },
   {
     id: 'wheelFrontRight',
@@ -481,8 +479,8 @@ const DRAFTS: readonly PartDraft[] = [
       { label: 'Wheel', value: '17 x 8 polished five-spoke' },
       { label: 'Tyre', value: '245/45R17' },
     ],
-    explode: { direction: [1, 0, 0], distance: 30, order: 0.4 },
-    focus: { direction: [1, 0.15, 0.25], distanceFactor: 2.6 },
+    explode: { direction: [-1, 0, 0], distance: 30, order: 0.4 },
+    focus: { direction: [-1, 0.15, 0.25], distanceFactor: 2.6 },
   },
   {
     id: 'wheelRearLeft',
@@ -494,8 +492,8 @@ const DRAFTS: readonly PartDraft[] = [
       { label: 'Wheel', value: '17 x 8 polished five-spoke' },
       { label: 'Tyre', value: '245/45R17' },
     ],
-    explode: { direction: [-1, 0, 0], distance: 30, order: 0.4 },
-    focus: { direction: [-1, 0.15, -0.25], distanceFactor: 2.6 },
+    explode: { direction: [1, 0, 0], distance: 30, order: 0.4 },
+    focus: { direction: [1, 0.15, -0.25], distanceFactor: 2.6 },
   },
   {
     id: 'wheelRearRight',
@@ -507,8 +505,8 @@ const DRAFTS: readonly PartDraft[] = [
       { label: 'Wheel', value: '17 x 8 polished five-spoke' },
       { label: 'Tyre', value: '245/45R17' },
     ],
-    explode: { direction: [1, 0, 0], distance: 30, order: 0.4 },
-    focus: { direction: [1, 0.15, -0.25], distanceFactor: 2.6 },
+    explode: { direction: [-1, 0, 0], distance: 30, order: 0.4 },
+    focus: { direction: [-1, 0.15, -0.25], distanceFactor: 2.6 },
   },
   {
     id: 'frontBrakes',
@@ -766,8 +764,8 @@ const DRAFTS: readonly PartDraft[] = [
       { label: 'Output', value: '42 amp (55 with air conditioning)' },
       { label: 'Drive', value: 'V-belt' },
     ],
-    explode: { direction: [-1, 0.5, 0.3], distance: 18, order: 0.5 },
-    focus: { direction: [-0.8, 0.5, 0.4], distanceFactor: 3 },
+    explode: { direction: [1, 0.5, 0.3], distance: 18, order: 0.5 },
+    focus: { direction: [0.8, 0.5, 0.4], distanceFactor: 3 },
   },
   {
     id: 'battery',
@@ -779,8 +777,8 @@ const DRAFTS: readonly PartDraft[] = [
       { label: 'Type', value: '12 V lead-acid' },
       { label: 'Boss 429 location', value: 'Trunk' },
     ],
-    explode: { direction: [1, 0.6, 0], distance: 18, order: 0.5 },
-    focus: { direction: [0.8, 0.5, 0.4], distanceFactor: 3 },
+    explode: { direction: [-1, 0.6, 0], distance: 18, order: 0.5 },
+    focus: { direction: [-0.8, 0.5, 0.4], distanceFactor: 3 },
   },
   {
     id: 'transmission',
@@ -823,7 +821,7 @@ const DRAFTS: readonly PartDraft[] = [
       { label: 'Diameter', value: '15 in' },
     ],
     explode: { direction: [0, 1, 0.3], distance: 48, order: 0.25 },
-    focus: { direction: [-0.5, 0.5, -0.7], distanceFactor: 2.6 },
+    focus: { direction: [0.5, 0.5, -0.7], distanceFactor: 2.6 },
   },
   {
     id: 'frontSeats',
@@ -866,7 +864,7 @@ const DRAFTS: readonly PartDraft[] = [
   },
 ]
 
-/** Parts whose builder returns a left and a right object (see `types.ts`). */
+/** Parts whose builder returns one object per side (see `types.ts`). */
 export const MIRRORED_PARTS: ReadonlySet<PartId> = new Set<PartId>([
   'headlights',
   'taillights',
@@ -906,4 +904,10 @@ export function partsInGroup(group: PartGroup): PartInfo[] {
 
 export function isHingedPart(id: PartId): id is HingedPartId {
   return partById(id).hinge !== undefined
+}
+
+/** The part before or after `id` in catalogue order, wrapping round at the ends. */
+export function stepPart(id: PartId, direction: 1 | -1): PartId {
+  const index = PART_IDS.indexOf(id)
+  return PART_IDS[(index + direction + PART_IDS.length) % PART_IDS.length]!
 }

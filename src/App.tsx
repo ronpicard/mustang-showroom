@@ -1,64 +1,61 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createAudio } from './audio.ts'
 import type { ShowroomAudio } from './audio.ts'
-import { partById } from './car/parts.ts'
+import { stepPart } from './car/parts.ts'
 import { nextPaint } from './car/paints.ts'
-import { CAMERA_PRESETS } from './car/types.ts'
 import type { CameraPreset, HingedPartId, PartId, Settings } from './car/types.ts'
-import type { EngineApi, EngineEvents, ViewInsets } from './render/engineApi.ts'
+import type { EngineApi, EngineEvents } from './render/engineApi.ts'
 import AboutPanel from './ui/AboutPanel.tsx'
+import Dock from './ui/Dock.tsx'
 import GameCanvas from './ui/GameCanvas.tsx'
+import HoverChip from './ui/HoverChip.tsx'
 import InfoPanel from './ui/InfoPanel.tsx'
+import { measureInsets } from './ui/insets.ts'
 import PartsPanel from './ui/PartsPanel.tsx'
-import Toolbar from './ui/Toolbar.tsx'
+import { shortcutFor, type ShortcutAction } from './ui/shortcuts.ts'
 import { loadSettings, safeLocalStorage, saveSettings } from './ui/storage.ts'
+import Toolbar from './ui/Toolbar.tsx'
 
-/** A docked side panel narrower than this share of the window; wider counts as a bottom sheet. */
-const DOCKED_PANEL_MAX_FRACTION = 0.6
+const ALL_SHUT: Record<HingedPartId, boolean> = { hood: false, doorLeft: false, doorRight: false, trunkLid: false }
 
-const DEFAULT_OPEN: Record<HingedPartId, boolean> = {
-  hood: false,
-  doorLeft: false,
-  doorRight: false,
-  trunkLid: false,
-}
+/** Windows at least this wide show the parts list from the start. */
+const ROOMY_WINDOW = '(min-width: 1360px) and (min-height: 600px)'
+/** Below this the parts list and the part's details would squeeze the car, so they take turns. */
+const ONE_PANEL_WINDOW = '(max-width: 1179px), (max-height: 499px)'
+const REDUCED_MOTION = '(prefers-reduced-motion: reduce)'
 
-/**
- * Top-level app shell. Owns the engine handle, the audio module, all showroom state (paint,
- * explode, open panels, headlights, engine, camera, selection/hover) and the about/parts panels.
- * The canvas is mounted once, full-screen, behind every overlay; `Toolbar`, `PartsPanel`,
- * `InfoPanel` and `AboutPanel` are just panels on top of it.
- */
+const matches = (query: string): boolean => window.matchMedia(query).matches
+
+/** The app shell: owns the showroom's state and hands each change to the 3D engine and the sound. */
 export default function App() {
   const [storage] = useState(() => safeLocalStorage())
   const [audio] = useState<ShowroomAudio>(() => createAudio())
   const [settings, setSettings] = useState<Settings>(() => loadSettings(storage))
 
-  const [paused, setPaused] = useState(false)
   const [api, setApi] = useState<EngineApi | null>(null)
+  const [ready, setReady] = useState(false)
+  const [failed, setFailed] = useState(false)
 
   const [explode, setExplode] = useState(0)
-  const [open, setOpen] = useState<Record<HingedPartId, boolean>>(DEFAULT_OPEN)
+  const [open, setOpen] = useState(ALL_SHUT)
   // The showroom opens with the turntable turning, the lights on and the engine running.
-  const [turntable, setTurntable] = useState(true)
+  const [turntable, setTurntable] = useState(() => !matches(REDUCED_MOTION))
   const [headlights, setHeadlights] = useState(true)
   const [engineRunning, setEngineRunning] = useState(true)
-  const engineRunningRef = useRef(engineRunning)
-  engineRunningRef.current = engineRunning
   const [cameraPreset, setCameraPreset] = useState<CameraPreset | 'custom' | 'part'>('showcase')
   const [selected, setSelected] = useState<PartId | null>(null)
+  const [lastSelected, setLastSelected] = useState<PartId | null>(null)
   const [hovered, setHovered] = useState<PartId | null>(null)
-  const [pointerPos, setPointerPos] = useState<{ x: number; y: number } | null>(null)
   const [aboutOpen, setAboutOpen] = useState(false)
-  const [partsOpen, setPartsOpen] = useState(false)
+  const [partsOpen, setPartsOpen] = useState(() => matches(ROOMY_WINDOW))
+  const [touched, setTouched] = useState(false)
 
-  const unlockedAudioRef = useRef(false)
-  const updateInsetsRef = useRef<() => void>(() => {})
+  const engineRunningRef = useRef(engineRunning)
+  engineRunningRef.current = engineRunning
 
   useEffect(() => () => audio.dispose(), [audio])
 
-  // Apply the persisted settings once the engine is ready; later changes go straight through the
-  // toggle handlers below instead of round-tripping through an effect.
+  // Hand a new engine everything it needs to know; later changes go through the handlers below.
   useEffect(() => {
     if (!api) return
     api.setPaint(settings.paint)
@@ -69,12 +66,22 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api])
 
-  // Unlock audio on the very first user gesture, as browsers require. The engine is already
-  // running silently by then (it starts with the page), so its sound starts at that moment too.
+  useEffect(() => {
+    if (!api) return
+    const query = window.matchMedia(REDUCED_MOTION)
+    const apply = (): void => api.setReducedMotion(query.matches)
+    apply()
+    query.addEventListener('change', apply)
+    return () => query.removeEventListener('change', apply)
+  }, [api])
+
+  // Browsers allow sound only after a gesture. The engine is already running silently by then, so
+  // its sound starts at that moment.
   useEffect(() => {
     function unlock() {
-      if (unlockedAudioRef.current) return
-      unlockedAudioRef.current = true
+      window.removeEventListener('pointerdown', unlock)
+      window.removeEventListener('keydown', unlock)
+      setTouched(true)
       audio.resume()
       if (engineRunningRef.current) audio.setEngine(true)
     }
@@ -86,61 +93,26 @@ export default function App() {
     }
   }, [audio])
 
-  // Freeze the clocks when the tab is hidden; the engine keeps rendering the last frame.
   useEffect(() => {
-    function onVisibility() {
-      const next = document.hidden
-      setPaused(next)
-      api?.setPaused(next)
+    if (!api) return
+    const onVisibility = (): void => {
+      api.setPaused(document.hidden)
+      if (document.hidden) revEnd()
     }
     document.addEventListener('visibilitychange', onVisibility)
     return () => document.removeEventListener('visibilitychange', onVisibility)
   }, [api])
 
-  // Keep the car clear of whichever chrome currently covers the canvas: the top and bottom
-  // toolbars, and the two docked/sheet panels. A ResizeObserver catches content changes as well
-  // as viewport resizes; opening/closing a sheet or the info panel only changes a CSS transform
-  // (no resize), so those state changes also poke `update()` directly, below.
+  // The car is fitted to whatever the bars and panels leave free. Sizes are measured as laid out,
+  // so the picture starts moving together with a panel rather than after it.
+  useLayoutEffect(() => {
+    api?.setViewInsets(measureInsets())
+  }, [api, partsOpen, selected])
   useEffect(() => {
     if (!api) return
-    const engine = api
-    function currentInsets(): ViewInsets {
-      const insets: ViewInsets = { left: 0, top: 0, right: 0, bottom: 0 }
-      const topBar = document.querySelector<HTMLElement>('.toolbar-top')
-      const bottomBar = document.querySelector<HTMLElement>('.toolbar-bottom')
-      const partsPanel = document.querySelector<HTMLElement>('.parts-panel')
-      const infoPanel = document.querySelector<HTMLElement>('.info-panel')
-
-      if (topBar) insets.top = topBar.offsetTop + topBar.offsetHeight
-      if (bottomBar) {
-        const rect = bottomBar.getBoundingClientRect()
-        insets.bottom = Math.max(insets.bottom, window.innerHeight - rect.top)
-      }
-
-      for (const panel of [partsPanel, infoPanel]) {
-        if (!panel) continue
-        const docked = panel.offsetWidth < window.innerWidth * DOCKED_PANEL_MAX_FRACTION
-        const rect = panel.getBoundingClientRect()
-        if (docked) {
-          if (rect.left <= 0) insets.left = Math.max(insets.left, rect.right)
-          else insets.right = Math.max(insets.right, window.innerWidth - rect.left)
-        } else {
-          // A phone bottom sheet: closed ones sit translated below the viewport, contributing 0.
-          insets.bottom = Math.max(insets.bottom, Math.max(0, window.innerHeight - rect.top))
-        }
-      }
-      return insets
-    }
-    function update() {
-      engine.setViewInsets(currentInsets())
-    }
-    updateInsetsRef.current = update
-    update()
+    const update = (): void => api.setViewInsets(measureInsets())
     const observer = new ResizeObserver(update)
-    const watched = ['.toolbar-top', '.toolbar-bottom', '.parts-panel', '.info-panel']
-      .map((selector) => document.querySelector<HTMLElement>(selector))
-      .filter((el): el is HTMLElement => el !== null)
-    watched.forEach((el) => observer.observe(el))
+    document.querySelectorAll('[data-docked]').forEach((element) => observer.observe(element))
     window.addEventListener('resize', update)
     return () => {
       observer.disconnect()
@@ -148,315 +120,217 @@ export default function App() {
     }
   }, [api])
 
-  // Sheets and the info panel animate via CSS transform, which ResizeObserver does not see;
-  // re-measure once immediately and once after the transition settles.
-  useEffect(() => {
-    updateInsetsRef.current()
-    const timer = window.setTimeout(() => updateInsetsRef.current(), 260)
-    return () => window.clearTimeout(timer)
-  }, [partsOpen, selected, aboutOpen])
-
-  function handleDeselect() {
+  function deselect() {
+    if (selected === null) return
     setSelected(null)
     api?.setSelected(null)
     api?.focusPart(null)
   }
 
-  function handleSelectPart(id: PartId) {
+  function selectPart(id: PartId) {
     if (id === selected) {
-      handleDeselect()
+      deselect()
       return
     }
     setSelected(id)
-    setPartsOpen(false)
-    api?.focusPart(id)
+    setLastSelected(id)
+    if (matches(ONE_PANEL_WINDOW)) setPartsOpen(false)
     api?.setSelected(id)
+    api?.focusPart(id)
   }
 
-  function handleCameraPreset(preset: CameraPreset) {
+  function toggleParts() {
+    const next = !partsOpen
+    setPartsOpen(next)
+    if (next && matches(ONE_PANEL_WINDOW)) deselect()
+  }
+
+  function chooseCamera(preset: CameraPreset) {
+    // A ghosted car makes a poor view, so choosing one lets go of the part.
+    if (selected !== null) {
+      setSelected(null)
+      api?.setSelected(null)
+    }
+    setCameraPreset(preset)
     api?.setCameraPreset(preset)
-    if (preset === 'engine') handleSetOpen('hood', true)
-    if (preset === 'interior') handleSetOpen('doorRight', true)
+    if (preset === 'engine') setPartOpen('hood', true)
   }
 
-  function handleSetOpen(part: HingedPartId, value: boolean) {
-    setOpen((current) => (current[part] === value ? current : { ...current, [part]: value }))
+  function setPartOpen(part: HingedPartId, value: boolean) {
+    setOpen((current) => ({ ...current, [part]: value }))
     api?.setOpen(part, value)
   }
 
-  function handleToggleOpen(part: HingedPartId) {
-    handleSetOpen(part, !open[part])
-  }
-
-  function handleToggleDoors() {
+  function toggleDoors() {
     const next = !(open.doorLeft && open.doorRight)
-    handleSetOpen('doorLeft', next)
-    handleSetOpen('doorRight', next)
+    setPartOpen('doorLeft', next)
+    setPartOpen('doorRight', next)
   }
 
-  function handleExplodeChange(value: number) {
+  function changeExplode(value: number) {
     setExplode(value)
     api?.setExplode(value / 100)
   }
 
-  function handleToggleExplode() {
-    handleExplodeChange(explode > 0 ? 0 : 100)
+  function toggleHeadlights() {
+    setHeadlights(!headlights)
+    api?.setHeadlights(!headlights)
   }
 
-  function handleToggleHeadlights() {
-    setHeadlights((current) => {
-      const next = !current
-      api?.setHeadlights(next)
-      return next
-    })
+  function toggleEngine() {
+    if (engineRunning) revEnd()
+    setEngineRunning(!engineRunning)
+    api?.setEngineRunning(!engineRunning)
+    audio.setEngine(!engineRunning)
   }
 
-  function handleToggleEngine() {
-    setEngineRunning((current) => {
-      const next = !current
-      api?.setEngineRunning(next)
-      audio.setEngine(next)
-      return next
-    })
-  }
-
-  function handleRevStart() {
+  function revStart() {
     if (!engineRunning) return
     audio.setThrottle(1)
+    api?.setThrottle(1)
   }
 
-  function handleRevEnd() {
+  function revEnd() {
     audio.setThrottle(0)
+    api?.setThrottle(0)
   }
 
-  function handleToggleTurntable() {
-    setTurntable((current) => {
-      const next = !current
-      api?.setTurntable(next)
-      return next
-    })
+  function toggleTurntable() {
+    setTurntable(!turntable)
+    api?.setTurntable(!turntable)
   }
 
-  function handleToggleMute() {
-    setSettings((current) => {
-      const next: Settings = { ...current, muted: !current.muted }
-      audio.setMuted(next.muted)
-      saveSettings(storage, next)
-      return next
-    })
+  function changeSettings(next: Settings) {
+    setSettings(next)
+    saveSettings(storage, next)
+    audio.setMuted(next.muted)
+    api?.setPaint(next.paint)
   }
 
-  function handleSelectPaint(id: Settings['paint']) {
-    setSettings((current) => {
-      if (current.paint === id) return current
-      const next: Settings = { ...current, paint: id }
-      api?.setPaint(id)
-      saveSettings(storage, next)
-      return next
-    })
-  }
-
-  function handleNextPaint() {
-    setSettings((current) => {
-      const next: Settings = { ...current, paint: nextPaint(current.paint) }
-      api?.setPaint(next.paint)
-      saveSettings(storage, next)
-      return next
-    })
-  }
-
-  // Every keyboard binding reads through this ref instead of closing over state directly, so the
-  // listener (attached once per `paused` value) always calls the freshest handler without
-  // needing every piece of state in its dependency array.
-  const handlersRef = useRef({
-    cameraPreset: handleCameraPreset,
-    toggleExplode: handleToggleExplode,
-    toggleHood: () => handleToggleOpen('hood'),
-    toggleDoors: handleToggleDoors,
-    toggleTrunk: () => handleToggleOpen('trunkLid'),
-    toggleHeadlights: handleToggleHeadlights,
-    toggleEngine: handleToggleEngine,
-    revStart: handleRevStart,
-    revEnd: handleRevEnd,
-    toggleTurntable: handleToggleTurntable,
-    nextPaint: handleNextPaint,
-    toggleMute: handleToggleMute,
-    toggleAbout: () => setAboutOpen((current) => !current),
+  const actions: Record<Exclude<ShortcutAction, 'rev'>, () => void> = {
+    explode: () => changeExplode(explode > 0 ? 0 : 100),
+    hood: () => setPartOpen('hood', !open.hood),
+    doors: toggleDoors,
+    trunk: () => setPartOpen('trunkLid', !open.trunkLid),
+    headlights: toggleHeadlights,
+    engine: toggleEngine,
+    turntable: toggleTurntable,
+    paint: () => changeSettings({ ...settings, paint: nextPaint(settings.paint) }),
+    mute: () => changeSettings({ ...settings, muted: !settings.muted }),
+    parts: toggleParts,
+    about: () => setAboutOpen(true),
     escape: () => {
-      if (aboutOpen) setAboutOpen(false)
-      else if (selected !== null) handleDeselect()
-    },
-  })
-  handlersRef.current = {
-    cameraPreset: handleCameraPreset,
-    toggleExplode: handleToggleExplode,
-    toggleHood: () => handleToggleOpen('hood'),
-    toggleDoors: handleToggleDoors,
-    toggleTrunk: () => handleToggleOpen('trunkLid'),
-    toggleHeadlights: handleToggleHeadlights,
-    toggleEngine: handleToggleEngine,
-    revStart: handleRevStart,
-    revEnd: handleRevEnd,
-    toggleTurntable: handleToggleTurntable,
-    nextPaint: handleNextPaint,
-    toggleMute: handleToggleMute,
-    toggleAbout: () => setAboutOpen((current) => !current),
-    escape: () => {
-      if (aboutOpen) setAboutOpen(false)
-      else if (selected !== null) handleDeselect()
+      if (selected !== null) deselect()
+      else if (matches(ONE_PANEL_WINDOW)) setPartsOpen(false)
     },
   }
 
-  // Keyboard bindings: 1-9 camera presets, E explode, H/D/T hood/doors/trunk,
-  // L headlights, S start/stop engine, Space hold to rev, R turntable, P next paint, M mute,
-  // ?/I about, Escape closes About, else deselects. Ignored while an input/select has focus, or
-  // while paused.
+  function onKeyDown(event: KeyboardEvent) {
+    // The dialog has its own keys, and typing in the search box is just typing.
+    if (aboutOpen) return
+    const target = event.target instanceof Element ? event.target : null
+    if (target?.matches('input:not([type="range"]), textarea, select')) {
+      if (event.key === 'Escape') (target as HTMLElement).blur()
+      return
+    }
+    const shortcut = shortcutFor(event)
+    if (!shortcut) return
+    if ('camera' in shortcut) {
+      if (!event.repeat) chooseCamera(shortcut.camera)
+      return
+    }
+    if (shortcut.action === 'rev') {
+      // Space still presses a button that was reached with the keyboard.
+      if (target?.matches('button:focus-visible, a:focus-visible')) return
+      event.preventDefault()
+      if (!event.repeat) revStart()
+      return
+    }
+    if (!event.repeat) actions[shortcut.action]()
+  }
+
+  // The listeners are attached once and always reach the newest handlers.
+  const latest = useRef({ onKeyDown, revEnd })
+  latest.current = { onKeyDown, revEnd }
   useEffect(() => {
-    function isEditable(target: EventTarget | null): boolean {
-      return target instanceof HTMLElement && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)
+    const down = (event: KeyboardEvent): void => latest.current.onKeyDown(event)
+    const up = (event: KeyboardEvent): void => {
+      if (event.key === ' ') latest.current.revEnd()
     }
-    function onKeyDown(e: KeyboardEvent) {
-      if (isEditable(e.target)) return
-      if (paused) return
-      if (e.key === ' ') {
-        e.preventDefault()
-        if (!e.repeat) handlersRef.current.revStart()
-        return
-      }
-      if (e.repeat) return
-      const index = Number(e.key) - 1
-      if (Number.isInteger(index) && index >= 0 && index < CAMERA_PRESETS.length) {
-        handlersRef.current.cameraPreset(CAMERA_PRESETS[index]!)
-        return
-      }
-      switch (e.key) {
-        case 'e':
-        case 'E':
-          handlersRef.current.toggleExplode()
-          break
-        case 'h':
-        case 'H':
-          handlersRef.current.toggleHood()
-          break
-        case 'd':
-        case 'D':
-          handlersRef.current.toggleDoors()
-          break
-        case 't':
-        case 'T':
-          handlersRef.current.toggleTrunk()
-          break
-        case 'l':
-        case 'L':
-          handlersRef.current.toggleHeadlights()
-          break
-        case 's':
-        case 'S':
-          handlersRef.current.toggleEngine()
-          break
-        case 'r':
-        case 'R':
-          handlersRef.current.toggleTurntable()
-          break
-        case 'p':
-        case 'P':
-          handlersRef.current.nextPaint()
-          break
-        case 'm':
-        case 'M':
-          handlersRef.current.toggleMute()
-          break
-        case '?':
-        case 'i':
-        case 'I':
-          handlersRef.current.toggleAbout()
-          break
-        case 'Escape':
-          handlersRef.current.escape()
-          break
-        default:
-          break
-      }
-    }
-    function onKeyUp(e: KeyboardEvent) {
-      if (e.key === ' ') handlersRef.current.revEnd()
-    }
-    window.addEventListener('keydown', onKeyDown)
-    window.addEventListener('keyup', onKeyUp)
+    const blur = (): void => latest.current.revEnd()
+    window.addEventListener('keydown', down)
+    window.addEventListener('keyup', up)
+    window.addEventListener('blur', blur)
     return () => {
-      window.removeEventListener('keydown', onKeyDown)
-      window.removeEventListener('keyup', onKeyUp)
+      window.removeEventListener('keydown', down)
+      window.removeEventListener('keyup', up)
+      window.removeEventListener('blur', blur)
     }
-  }, [paused])
+  }, [])
 
   const events: EngineEvents = {
-    onHover: (id) => setHovered(id),
-    onPick: (id) => (id === null ? handleDeselect() : handleSelectPart(id)),
-    onCamera: (preset) => setCameraPreset(preset),
+    onHover: setHovered,
+    onPick: (id) => (id === null ? deselect() : selectPart(id)),
+    onCamera: setCameraPreset,
     onSound: (name, intensity) => audio.play(name, intensity),
-    onReady: () => {},
+    onReady: () => setReady(true),
   }
 
   return (
-    <div
-      className="app-root"
-      onPointerMove={(e) => {
-        if (hovered) setPointerPos({ x: e.clientX, y: e.clientY })
-      }}
-    >
-      <GameCanvas events={events} onReady={setApi} />
+    <div className={`app${ready ? ' app-ready' : ''}`}>
+      <GameCanvas events={events} onReady={setApi} onError={() => setFailed(true)} />
 
-      <div className="overlay-layer">
-        <Toolbar
-          cameraPreset={cameraPreset}
-          onCameraPreset={handleCameraPreset}
-          turntable={turntable}
-          onToggleTurntable={handleToggleTurntable}
-          headlights={headlights}
-          onToggleHeadlights={handleToggleHeadlights}
-          engineRunning={engineRunning}
-          onToggleEngine={handleToggleEngine}
-          onRevStart={handleRevStart}
-          onRevEnd={handleRevEnd}
-          muted={settings.muted}
-          onToggleMute={handleToggleMute}
-          onOpenAbout={() => setAboutOpen(true)}
-          paint={settings.paint}
-          onSelectPaint={handleSelectPaint}
-          explode={explode}
-          onExplodeChange={handleExplodeChange}
-          onResetExplode={() => handleExplodeChange(0)}
-          open={open}
-          onToggleHood={() => handleToggleOpen('hood')}
-          onToggleDoors={handleToggleDoors}
-          onToggleTrunk={() => handleToggleOpen('trunkLid')}
-          partsOpen={partsOpen}
-          onTogglePartsOpen={() => setPartsOpen((current) => !current)}
-        />
+      <Toolbar
+        cameraPreset={cameraPreset}
+        onCameraPreset={chooseCamera}
+        partsOpen={partsOpen}
+        onToggleParts={toggleParts}
+        turntable={turntable}
+        onToggleTurntable={toggleTurntable}
+        headlights={headlights}
+        onToggleHeadlights={toggleHeadlights}
+        muted={settings.muted}
+        onToggleMute={actions.mute}
+        onOpenAbout={actions.about}
+      />
 
-        <PartsPanel
-          selected={selected}
-          onSelect={handleSelectPart}
-          open={partsOpen}
-          onClose={() => setPartsOpen(false)}
-        />
+      <Dock
+        hidden={matches(ONE_PANEL_WINDOW) && matches('(max-width: 699px)') && (partsOpen || selected !== null)}
+        paint={settings.paint}
+        onSelectPaint={(paint) => changeSettings({ ...settings, paint })}
+        explode={explode}
+        onExplode={changeExplode}
+        open={open}
+        onToggleHood={actions.hood}
+        onToggleDoors={toggleDoors}
+        onToggleTrunk={actions.trunk}
+        engineRunning={engineRunning}
+        onToggleEngine={toggleEngine}
+        onRevStart={revStart}
+        onRevEnd={revEnd}
+        partsOpen={partsOpen}
+        onToggleParts={toggleParts}
+      />
 
-        <InfoPanel
-          selected={selected}
-          open={open}
-          onFocus={() => selected && api?.focusPart(selected)}
-          onToggleOpen={handleToggleOpen}
-          onClose={handleDeselect}
-        />
+      <PartsPanel selected={selected} onSelect={selectPart} open={partsOpen} onClose={() => setPartsOpen(false)} />
+      <InfoPanel
+        selected={selected}
+        last={lastSelected}
+        open={open}
+        onStep={(direction) => selected && selectPart(stepPart(selected, direction))}
+        onToggleOpen={(part) => setPartOpen(part, !open[part])}
+        onClose={deselect}
+      />
 
-        {hovered && pointerPos && (
-          <div className="hover-chip" style={{ left: pointerPos.x + 16, top: pointerPos.y + 16 }}>
-            {partById(hovered).name}
-          </div>
-        )}
-
-        {aboutOpen && <AboutPanel onClose={() => setAboutOpen(false)} />}
-      </div>
+      {ready && !touched && <p className="hint">Drag to look round. Pick any part to read about it.</p>}
+      {hovered && hovered !== selected && <HoverChip id={hovered} />}
+      {!ready && !failed && <p className="loading" role="status">Opening the showroom</p>}
+      {failed && (
+        <p className="failed" role="alert">
+          The 3D view could not start. It needs WebGL 2, which this browser has switched off or does not support.
+        </p>
+      )}
+      {aboutOpen && <AboutPanel onClose={() => setAboutOpen(false)} />}
     </div>
   )
 }

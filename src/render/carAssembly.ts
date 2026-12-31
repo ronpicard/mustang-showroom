@@ -15,7 +15,7 @@ import { buildInterior } from './carInterior.ts'
 /**
  * Wires the six builders' parts into one car, in car space, with the plumbing the engine needs:
  * per-part explode offsets and hinge rotations, part lookup for picking and framing, and the
- * engine-bay shake. See the spec's "Section: assembly and engine" for the contract this follows.
+ * engine-bay shake.
  *
  * Structure per built object: `mover` (carries the explode offset) -> `pivot` (only if the part
  * is hinged; carries the hinge rotation, positioned at the hinge pivot) -> the builder's object,
@@ -26,7 +26,7 @@ export interface CarAssembly {
   /** The whole car, in car space; add to the showroom's turntable at y = TURNTABLE_HEIGHT. */
   group: THREE.Group
   materials: CarMaterials
-  /** 0..1, applies `explodeOffset` per part object (mirrored parts use 'left'/'right'). */
+  /** 0..1, applies `explodeOffset` per part object (mirrored parts by side). */
   setExplode(amount: number): void
   /** 0..1, rotates the part about its hinge by `hingeAngle`. */
   setOpenness(part: HingedPartId, openness: number): void
@@ -85,26 +85,29 @@ interface PartRuntime {
 }
 
 /**
- * Parts without a hinge of their own that swing with a hinged part: the door glass is wound up
- * inside its door, so each side's pane rides that door's hinge. Index 0 is the left object.
+ * Mirrored parts without a hinge of their own that swing with the doors: the glass is wound up
+ * inside each door, and the handle and mirror are bolted to its skin.
  */
-const HINGE_COMPANIONS: Record<HingedPartId, { id: PartId; index: number } | undefined> = {
-  hood: undefined,
-  trunkLid: undefined,
-  doorLeft: { id: 'doorGlass', index: 0 },
-  doorRight: { id: 'doorGlass', index: 1 },
+const DOOR_FITTINGS: readonly PartId[] = ['doorGlass', 'doorHandles', 'mirrors']
+
+/** A hinged part's companions; index 0 is the passenger's object of a mirrored pair. */
+const HINGE_COMPANIONS: Record<HingedPartId, readonly { id: PartId; index: number }[]> = {
+  hood: [],
+  trunkLid: [],
+  doorLeft: DOOR_FITTINGS.map((id) => ({ id, index: 1 })),
+  doorRight: DOOR_FITTINGS.map((id) => ({ id, index: 0 })),
 }
 
 function companionHingeFor(id: PartId, index: number): Hinge | undefined {
-  for (const [hinged, companion] of Object.entries(HINGE_COMPANIONS)) {
-    if (companion && companion.id === id && companion.index === index) return partById(hinged as HingedPartId).hinge
+  for (const [hinged, companions] of Object.entries(HINGE_COMPANIONS)) {
+    if (companions.some((each) => each.id === id && each.index === index)) return partById(hinged as HingedPartId).hinge
   }
   return undefined
 }
 
-function sideFor(mirrored: boolean, index: number): 'left' | 'right' | 'single' {
+function sideFor(mirrored: boolean, index: number): 'driver' | 'passenger' | 'single' {
   if (!mirrored) return 'single'
-  return index === 0 ? 'left' : 'right'
+  return index === 0 ? 'passenger' : 'driver'
 }
 
 export function createCarAssembly(): CarAssembly {
@@ -210,9 +213,9 @@ export function createCarAssembly(): CarAssembly {
     if (!pivot) return
     const angle = hingeAngle(runtime.hinge, openness)
     pivot.setRotationFromAxisAngle(runtime.hingeAxis, angle)
-    const companion = HINGE_COMPANIONS[part]
-    const companionPivot = companion ? runtimes.get(companion.id)?.pivots[companion.index] : null
-    if (companionPivot) companionPivot.setRotationFromAxisAngle(runtime.hingeAxis, angle)
+    for (const companion of HINGE_COMPANIONS[part]) {
+      runtimes.get(companion.id)?.pivots[companion.index]?.setRotationFromAxisAngle(runtime.hingeAxis, angle)
+    }
   }
 
   function partObjects(id: PartId): THREE.Object3D[] {

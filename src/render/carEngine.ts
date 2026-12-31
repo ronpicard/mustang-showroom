@@ -598,10 +598,12 @@ function buildTransmission(materials: CarMaterials, knobMaterial: THREE.MeshStan
   group.add(tower)
 
   const knobPosition = new THREE.Vector3(0, CONSOLE_TOP_Y + 6, SHIFTER_Z)
-  const rod = makeMesh(tubeAlong([new THREE.Vector3(0, towerTopY, towerZ), knobPosition], 0.3, 10), materials.chrome)
-  group.add(rod)
+  // The linkage runs back under the console, and the lever stands up through the boot.
+  const pivot = new THREE.Vector3(0, CONSOLE_TOP_Y - 1.5, SHIFTER_Z + 0.4)
+  group.add(makeMesh(tubeAlong([new THREE.Vector3(0, towerTopY, towerZ), pivot], 0.3, 10), materials.castIron))
+  group.add(makeMesh(tubeAlong([pivot, knobPosition], 0.28, 10), materials.chrome))
 
-  const knob = makeMesh(new THREE.SphereGeometry(1.4, 16, 12), knobMaterial)
+  const knob = makeMesh(new THREE.SphereGeometry(1, 20, 14), knobMaterial)
   knob.position.copy(knobPosition)
   group.add(knob)
 

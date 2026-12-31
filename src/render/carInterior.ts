@@ -102,6 +102,9 @@ function roundedBoxGeometry(
 export function buildInterior(materials: CarMaterials): PartBuild[] {
   const needleMaterial = new THREE.MeshStandardMaterial({
     color: NEEDLE_DIAL_COLOR,
+    // Faintly lit from within, so the dials read in the shade of their cowls.
+    emissive: NEEDLE_DIAL_COLOR,
+    emissiveIntensity: 0.3,
     roughness: 0.55,
     metalness: 0.1,
   })
@@ -155,21 +158,21 @@ const DASH_PAD_BEVEL = 0.4
 const DASH_LOWER_DEPTH = 6
 const DASH_LOWER_CORNER = 1
 const DASH_LOWER_BEVEL = 0.3
-/** The twin-cowl instrument binnacle spans this x range, ahead of the driver (car space). */
-const BINNACLE_X_MIN = -25
-const BINNACLE_X_MAX = -5
-/** How far the binnacle stands proud of the lower dash, and its own depth. */
-const BINNACLE_HEIGHT = 5
-const BINNACLE_DEPTH = 5
-/** The two main gauges (speedometer, tachometer), 5 in per the spec. */
+/** The twin-cowl instrument binnacle, square to the driver behind the steering wheel. */
+const BINNACLE_WIDTH = 20
+const BINNACLE_HEIGHT = 7
+const BINNACLE_DEPTH = 4
+const BINNACLE_BEVEL = 0.3
+const BINNACLE_Y = 34.2
+/** The brow over each main dial. */
+const COWL_WIDTH = 8.4
+const COWL_DEPTH = 3.4
+const COWL_THICKNESS = 0.9
 const MAIN_GAUGE_RADIUS = 2.5
 const MAIN_GAUGE_TICKS = 12
 /** The two smaller gauges between them, scaled down from the main pair. */
 const MINOR_GAUGE_RADIUS = MAIN_GAUGE_RADIUS * 0.55
 const MINOR_GAUGE_TICKS = 8
-/** The half-cylinder eyebrow hood standing proud over each main gauge. */
-const GAUGE_HOOD_RADIUS = MAIN_GAUGE_RADIUS + 0.6
-const GAUGE_HOOD_DEPTH = 3.5
 /** Chrome bezel ring tube radius, and the gauge face's thickness. */
 const GAUGE_BEZEL_TUBE = 0.22
 const GAUGE_FACE_THICKNESS = 0.15
@@ -179,22 +182,27 @@ const NEEDLE_WIDTH = 0.22
 const NEEDLE_THICKNESS = 0.06
 /** A steady-cruise reading, radians clockwise from straight up. */
 const NEEDLE_ANGLE = -0.9
-/** Woodgrain fascia strip across the passenger side of the dash. */
-const WOODGRAIN_X_MIN = 1
-const WOODGRAIN_X_MAX = DASH_HALF_WIDTH - 1
-const WOODGRAIN_HEIGHT = 5
+/** Woodgrain fascia across the passenger side of the dash, with the clock in its middle. */
+const WOODGRAIN_X_MIN = -DASH_HALF_WIDTH + 1
+const WOODGRAIN_X_MAX = -4.8
+const WOODGRAIN_HEIGHT = 4.4
 const WOODGRAIN_THICKNESS = 0.4
-/** Glovebox door, inset into the woodgrain fascia. */
-const GLOVEBOX_WIDTH = 13
-const GLOVEBOX_HEIGHT = 8
-const GLOVEBOX_FRAME = 0.5
-/** Radio face, a small chrome rectangle with two knobs, toward the centre stack. */
-const RADIO_WIDTH = 7
-const RADIO_HEIGHT = 3
-const RADIO_KNOB_RADIUS = 0.5
-/** Centre stack with heater sliders, between the binnacle and the woodgrain. */
-const STACK_WIDTH = 6
-const STACK_HEIGHT = 8
+const WOODGRAIN_Y = 31.1
+const CLOCK_RADIUS = 1.6
+/** Glovebox door, below the fascia. */
+const GLOVEBOX_WIDTH = 15
+const GLOVEBOX_HEIGHT = 4
+/** Centre stack, between the binnacle and the fascia: the radio over the heater controls. */
+const STACK_WIDTH = 7
+const STACK_HEIGHT = 8.4
+const STACK_DEPTH = 2
+const STACK_BEVEL = 0.2
+const STACK_Y = 29.2
+const RADIO_WIDTH = 6
+const RADIO_HEIGHT = 1.9
+const RADIO_KNOB_RADIUS = 0.45
+/** Above the middle of the stack. */
+const RADIO_Y = 2.3
 const SLIDER_COUNT = 3
 /** Chrome trim strip along the top edge of the dash pad. */
 const DASH_TRIM_THICKNESS = 0.5
@@ -226,94 +234,93 @@ function buildDashboard(materials: CarMaterials, needleMaterial: THREE.MeshStand
   lower.position.set(0, DASH_BOTTOM_Y + lowerHeight / 2, lowerCenterZ)
   dash.add(lower)
 
-  const binnacleWidth = BINNACLE_X_MAX - BINNACLE_X_MIN
-  const binnacleCenterX = (BINNACLE_X_MIN + BINNACLE_X_MAX) / 2
-  const binnacleCenterZ = lowerCenterZ - DASH_LOWER_DEPTH / 2 - BINNACLE_DEPTH / 2 + 1
-  const binnacleY = DASH_BOTTOM_Y + lowerHeight + BINNACLE_HEIGHT / 2
+  // `roundedBoxGeometry` swells each side by its bevel, so faces sit that far beyond the depth.
+  const lowerFaceZ = lowerCenterZ - DASH_LOWER_DEPTH / 2 - DASH_LOWER_BEVEL
+
+  const binnacleX = STEERING_WHEEL_CENTER[0]
   const binnacle = mesh(
-    roundedBoxGeometry(binnacleWidth, BINNACLE_DEPTH, BINNACLE_HEIGHT, 1, 0.3),
+    roundedBoxGeometry(BINNACLE_WIDTH, BINNACLE_DEPTH, BINNACLE_HEIGHT, 1, BINNACLE_BEVEL),
     materials.interiorBlack,
   )
-  binnacle.position.set(binnacleCenterX, binnacleY, binnacleCenterZ)
+  const binnacleCenterZ = lowerFaceZ - BINNACLE_DEPTH / 2 + 1
+  binnacle.position.set(binnacleX, BINNACLE_Y, binnacleCenterZ)
   dash.add(binnacle)
 
-  const binnacleFaceZ = binnacleCenterZ - BINNACLE_DEPTH / 2
-
-  const mainGaugeXs = [binnacleCenterX - binnacleWidth * 0.28, binnacleCenterX + binnacleWidth * 0.28]
-  for (const gx of mainGaugeXs) {
-    const gauge = buildGauge(materials, needleMaterial, MAIN_GAUGE_RADIUS, MAIN_GAUGE_TICKS)
+  const dialFaceZ = binnacleCenterZ - BINNACLE_DEPTH / 2 - BINNACLE_BEVEL - 0.05
+  const addGauge = (x: number, y: number, radius: number, ticks: number, needleAngle: number): void => {
+    const gauge = buildGauge(materials, needleMaterial, radius, ticks, needleAngle)
     gauge.rotation.y = Math.PI
-    gauge.position.set(gx, binnacleY, binnacleFaceZ)
-    dash.add(gauge)
-
-    const hood = mesh(buildGaugeHoodGeometry(), materials.interiorBlack)
-    hood.position.set(gx, binnacleY, binnacleFaceZ - 0.4)
-    dash.add(hood)
-  }
-
-  const minorGaugeXs = [binnacleCenterX - binnacleWidth * 0.06, binnacleCenterX + binnacleWidth * 0.06]
-  for (const gx of minorGaugeXs) {
-    const gauge = buildGauge(materials, needleMaterial, MINOR_GAUGE_RADIUS, MINOR_GAUGE_TICKS)
-    gauge.rotation.y = Math.PI
-    gauge.position.set(gx, binnacleY + 0.3, binnacleFaceZ)
+    gauge.position.set(x, y, dialFaceZ)
     dash.add(gauge)
   }
+  // The speedometer and tachometer sit in the two cowls, with the small gauges stacked between.
+  for (const side of [-1, 1] as const) {
+    const x = binnacleX + side * BINNACLE_WIDTH * 0.29
+    addGauge(x, BINNACLE_Y - 0.2, MAIN_GAUGE_RADIUS, MAIN_GAUGE_TICKS, NEEDLE_ANGLE)
+    const cowl = mesh(roundedBoxGeometry(COWL_WIDTH, COWL_DEPTH, COWL_THICKNESS, 0.9, 0.25), materials.interiorBlack)
+    cowl.position.set(x, BINNACLE_Y + BINNACLE_HEIGHT / 2 - 0.1, dialFaceZ - COWL_DEPTH / 2 + 1.2)
+    dash.add(cowl)
+    addGauge(binnacleX, BINNACLE_Y - 0.2 + side * MINOR_GAUGE_RADIUS * 1.12, MINOR_GAUGE_RADIUS, MINOR_GAUGE_TICKS, side * 0.6)
+  }
 
-  const woodgrainWidth = WOODGRAIN_X_MAX - WOODGRAIN_X_MIN
-  const woodgrainCenterX = (WOODGRAIN_X_MIN + WOODGRAIN_X_MAX) / 2
-  const woodgrainY = DASH_BOTTOM_Y + lowerHeight - WOODGRAIN_HEIGHT * 0.2
-  const woodgrainZ = lowerCenterZ - DASH_LOWER_DEPTH / 2 + WOODGRAIN_THICKNESS / 2
-  const woodgrain = mesh(
-    new THREE.BoxGeometry(woodgrainWidth, WOODGRAIN_HEIGHT, WOODGRAIN_THICKNESS),
-    materials.woodgrain,
-  )
-  woodgrain.position.set(woodgrainCenterX, woodgrainY, woodgrainZ)
-  dash.add(woodgrain)
+  const fasciaWidth = WOODGRAIN_X_MAX - WOODGRAIN_X_MIN
+  const fasciaX = (WOODGRAIN_X_MIN + WOODGRAIN_X_MAX) / 2
+  const fasciaFaceZ = lowerFaceZ - WOODGRAIN_THICKNESS
+  const fascia = mesh(woodPanel(fasciaWidth, WOODGRAIN_HEIGHT, WOODGRAIN_THICKNESS), materials.woodgrain)
+  fascia.position.set(fasciaX, WOODGRAIN_Y, lowerFaceZ - WOODGRAIN_THICKNESS / 2)
+  dash.add(fascia)
+  for (const side of [-1, 1] as const) {
+    const bead = mesh(new THREE.BoxGeometry(fasciaWidth, 0.18, 0.2), materials.chrome)
+    bead.position.set(fasciaX, WOODGRAIN_Y + (side * WOODGRAIN_HEIGHT) / 2, fasciaFaceZ)
+    dash.add(bead)
+  }
+  // The clock on the passenger's side, one of the Mach 1's own touches.
+  const clock = buildGauge(materials, needleMaterial, CLOCK_RADIUS, MAIN_GAUGE_TICKS, 1.1)
+  clock.rotation.y = Math.PI
+  clock.position.set(fasciaX, WOODGRAIN_Y, fasciaFaceZ - 0.1)
+  dash.add(clock)
 
-  const gloveboxX = woodgrainCenterX + woodgrainWidth * 0.22
-  const gloveboxFrame = mesh(
-    new THREE.BoxGeometry(GLOVEBOX_WIDTH + GLOVEBOX_FRAME * 2, GLOVEBOX_HEIGHT + GLOVEBOX_FRAME * 2, 0.15),
-    materials.blackTrim,
-  )
-  gloveboxFrame.position.set(gloveboxX, woodgrainY - 0.2, woodgrainZ - WOODGRAIN_THICKNESS / 2 - 0.05)
-  dash.add(gloveboxFrame)
-  const gloveboxDoor = mesh(new THREE.BoxGeometry(GLOVEBOX_WIDTH, GLOVEBOX_HEIGHT, 0.2), materials.woodgrain)
-  gloveboxDoor.position.set(gloveboxX, woodgrainY - 0.2, woodgrainZ - WOODGRAIN_THICKNESS / 2 - 0.15)
+  const gloveboxDoor = mesh(roundedBoxGeometry(GLOVEBOX_WIDTH, 0.3, GLOVEBOX_HEIGHT, 0.12, 0.08), materials.interiorBlack)
+  const gloveboxY = WOODGRAIN_Y - WOODGRAIN_HEIGHT / 2 - GLOVEBOX_HEIGHT / 2 - 0.3
+  gloveboxDoor.position.set(fasciaX, gloveboxY, lowerFaceZ - 0.15)
   dash.add(gloveboxDoor)
+  const gloveboxLatch = mesh(new THREE.CylinderGeometry(0.4, 0.4, 0.3, CAP_SEGMENTS), materials.chrome)
+  gloveboxLatch.rotation.x = Math.PI / 2
+  gloveboxLatch.position.set(fasciaX, gloveboxY + GLOVEBOX_HEIGHT / 2 - 1, lowerFaceZ - 0.45)
+  dash.add(gloveboxLatch)
 
-  const radioX = woodgrainCenterX - woodgrainWidth * 0.32
-  const radioFace = mesh(new THREE.BoxGeometry(RADIO_WIDTH, RADIO_HEIGHT, 0.15), materials.chrome)
-  radioFace.position.set(radioX, woodgrainY + 3, woodgrainZ - WOODGRAIN_THICKNESS / 2 - 0.05)
-  dash.add(radioFace)
-  for (const side of [-1, 1]) {
-    const knob = mesh(new THREE.CylinderGeometry(RADIO_KNOB_RADIUS, RADIO_KNOB_RADIUS, 0.5, CAP_SEGMENTS), materials.blackTrim)
-    knob.rotation.x = Math.PI / 2
-    knob.position.set(
-      radioX + side * (RADIO_WIDTH / 2 - RADIO_KNOB_RADIUS - 0.3),
-      woodgrainY + 3,
-      woodgrainZ - WOODGRAIN_THICKNESS / 2 - 0.3,
-    )
-    dash.add(knob)
-  }
-
-  const stackX = (binnacleCenterX + binnacleWidth / 2 + (woodgrainCenterX - woodgrainWidth / 2)) / 2
-  const stackDepth = DASH_LOWER_DEPTH - 1
-  const stack = mesh(roundedBoxGeometry(STACK_WIDTH, stackDepth, STACK_HEIGHT, 0.6, 0.2), materials.interiorBlack)
-  const stackZ = lowerCenterZ - DASH_LOWER_DEPTH / 2 + stackDepth / 2
-  stack.position.set(stackX, DASH_BOTTOM_Y + STACK_HEIGHT / 2 + 2, stackZ)
+  // Centre stack: the radio above the heater's sliding controls.
+  const stack = mesh(roundedBoxGeometry(STACK_WIDTH, STACK_DEPTH, STACK_HEIGHT, 0.5, STACK_BEVEL), materials.interiorBlack)
+  stack.position.set(0, STACK_Y, lowerFaceZ - STACK_DEPTH / 2 + 0.5)
   dash.add(stack)
+  const stackFaceZ = lowerFaceZ + 0.5 - STACK_DEPTH - STACK_BEVEL
+  const addToStack = (geometry: THREE.BufferGeometry, material: THREE.Material, x: number, y: number, proud: number): void => {
+    const piece = mesh(geometry, material)
+    piece.position.set(x, STACK_Y + y, stackFaceZ - proud)
+    dash.add(piece)
+  }
+  addToStack(new THREE.BoxGeometry(RADIO_WIDTH, RADIO_HEIGHT, 0.2), materials.aluminium, 0, RADIO_Y, 0.05)
+  addToStack(new THREE.BoxGeometry(RADIO_WIDTH * 0.52, RADIO_HEIGHT * 0.42, 0.1), materials.gaugeFace, 0, RADIO_Y + 0.25, 0.14)
+  for (const side of [-1, 1] as const) {
+    const knob = new THREE.CylinderGeometry(RADIO_KNOB_RADIUS, RADIO_KNOB_RADIUS * 1.1, 0.6, CAP_SEGMENTS)
+    knob.rotateX(-Math.PI / 2)
+    addToStack(knob, materials.chrome, side * (RADIO_WIDTH / 2 - RADIO_KNOB_RADIUS - 0.2), RADIO_Y, 0.4)
+  }
   for (let i = 0; i < SLIDER_COUNT; i += 1) {
-    const sliderY = DASH_BOTTOM_Y + 4 + i * 2.4
-    const sliderFaceZ = stackZ - stackDepth / 2 - 0.05
-    const track = mesh(new THREE.BoxGeometry(STACK_WIDTH - 1, 0.3, 0.15), materials.blackTrim)
-    track.position.set(stackX, sliderY, sliderFaceZ)
-    dash.add(track)
-    const knob = mesh(new THREE.BoxGeometry(0.8, 0.6, 0.4), materials.chrome)
-    knob.position.set(stackX - STACK_WIDTH / 2 + 1.5 + i * 1.4, sliderY, sliderFaceZ - 0.15)
-    dash.add(knob)
+    const y = -0.4 - i * 1.3
+    addToStack(new THREE.BoxGeometry(STACK_WIDTH - 1.4, 0.16, 0.1), materials.steelBright, 0, y, 0.05)
+    addToStack(new THREE.BoxGeometry(0.45, 0.7, 0.4), materials.chrome, (i - 1) * 1.5 + 0.4, y, 0.2)
   }
 
   return dash
+}
+
+/** A veneered panel facing the seats, its grain running along the dash rather than up it. */
+function woodPanel(width: number, height: number, thickness: number): THREE.BufferGeometry {
+  const geometry = new THREE.BoxGeometry(width, height, thickness)
+  const uv = geometry.getAttribute('uv')
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getY(i), uv.getX(i))
+  return geometry
 }
 
 function buildGauge(
@@ -321,6 +328,7 @@ function buildGauge(
   needleMaterial: THREE.MeshStandardMaterial,
   radius: number,
   tickCount: number,
+  needleAngle: number,
 ): THREE.Group {
   const gauge = new THREE.Group()
 
@@ -340,34 +348,18 @@ function buildGauge(
   needleGeometry.translate(0, needleLength / 2, 0)
   const needle = mesh(needleGeometry, needleMaterial)
   needle.position.z = GAUGE_FACE_THICKNESS * 0.2
-  needle.rotation.z = NEEDLE_ANGLE
+  needle.rotation.z = needleAngle
   gauge.add(needle)
 
   for (let i = 0; i < tickCount; i += 1) {
     const angle = (i / tickCount) * Math.PI * 2
-    const tick = mesh(new THREE.BoxGeometry(0.6, 0.16, 0.05), needleMaterial)
+    const tick = mesh(new THREE.BoxGeometry(radius * 0.06, radius * 0.17, 0.05), needleMaterial)
     tick.position.set(Math.sin(angle) * radius * 0.74, Math.cos(angle) * radius * 0.74, GAUGE_FACE_THICKNESS * 0.2)
     tick.rotation.z = -angle
     gauge.add(tick)
   }
 
   return gauge
-}
-
-function buildGaugeHoodGeometry(): THREE.BufferGeometry {
-  const geometry = new THREE.CylinderGeometry(
-    GAUGE_HOOD_RADIUS,
-    GAUGE_HOOD_RADIUS,
-    GAUGE_HOOD_DEPTH,
-    16,
-    1,
-    true,
-    Math.PI * 1.15,
-    Math.PI * 0.7,
-  )
-  geometry.rotateX(Math.PI / 2)
-  geometry.computeVertexNormals()
-  return geometry
 }
 
 // -------------------------------------------------------------------------------------------

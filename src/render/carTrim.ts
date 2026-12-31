@@ -3,7 +3,8 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import type { CarMaterials } from './carMaterials.ts'
 import { tagPart, type PartBuild } from './partBuild.ts'
-import { greenhouseAt, sectionHalfWidth, stationAt } from './bodyProfile.ts'
+import { rearValanceBow } from './carBody.ts'
+import { greenhouseAt, loft, sectionHalfWidth, stationAt } from './bodyProfile.ts'
 import {
   BODY_HALF_WIDTH,
   BUMPER_CENTER_Y,
@@ -23,7 +24,6 @@ import {
   BACKUP_LIGHT_Y,
   REAR_PLATE_Y,
   TAIL_PANEL_FACE_Z,
-  TAIL_PANEL_HALF_WIDTH,
   GRILLE_BOTTOM_Y,
   GRILLE_HALF_WIDTH,
   GRILLE_TOP_Y,
@@ -85,7 +85,7 @@ const GRILLE_RIB_DEPTH = 0.14
 /** The running-horse emblem, offset to the driver side. */
 const EMBLEM_WIDTH = 4
 const EMBLEM_HEIGHT = 2
-const EMBLEM_X = -12
+const EMBLEM_X = 12
 const EMBLEM_Y = 26.5
 
 /** Headlight bezel, reflector and lens tuning (shared by the outer and inner units). */
@@ -131,8 +131,7 @@ const HOOD_PIN_POST_DIAMETER = 0.5
 const HOOD_PIN_CABLE_SAG = 1.2
 
 /** Quarter (side) scoop stand-off and how far its dark opening is inset from the blister's edge. */
-const SIDE_SCOOP_PROUD = 1.2
-const SIDE_SCOOP_OPENING_INSET = 0.5
+const SIDE_SCOOP_PROUD = 1.5
 
 /** Block-letter font grid (5 wide x 7 tall unit cells) and the default gutter between letters. */
 const BLOCK_LETTER_GRID_COLUMNS = 5
@@ -182,12 +181,8 @@ const SCOOP_INDICATOR_Z_OFFSET = 2
 const SCOOP_INDICATOR_Y_LIFT = 0.55
 
 /** Bullet mirror proportions. */
-const MIRROR_BODY_LENGTH = 5.5
-const MIRROR_BODY_RADIUS = 1.4
-const MIRROR_FACE_RADIUS = 1.1
-const MIRROR_STALK_LENGTH = 3
-const MIRROR_STALK_RADIUS = 0.45
-const MIRROR_BASE_RADIUS = 1.2
+const MIRROR_BODY_LENGTH = 5
+const MIRROR_BODY_RADIUS = 1.9
 
 /** Door handle proportions; the lock cylinder sits this far below the handle, driver side only. */
 const DOOR_HANDLE_BAR_LENGTH = 6
@@ -204,10 +199,10 @@ const EXHAUST_TIP_LENGTH = 5
 const EXHAUST_TIP_WALL = 0.25
 
 /** Wiper pivots (through the cowl) and the parked span each arm sweeps from. */
-const WIPER_PIVOT_LEFT_X = -14
-const WIPER_PIVOT_RIGHT_X = 10
-const WIPER_LEFT_SPAN: readonly [number, number] = [-24, -4]
-const WIPER_RIGHT_SPAN: readonly [number, number] = [0, 20]
+const WIPER_PIVOT_DRIVER_X = 14
+const WIPER_PIVOT_PASSENGER_X = -10
+const WIPER_DRIVER_SPAN: readonly [number, number] = [24, 4]
+const WIPER_PASSENGER_SPAN: readonly [number, number] = [0, -20]
 const WIPER_BLADE_HEIGHT = 0.9
 const WIPER_BLADE_THICKNESS = 0.25
 
@@ -713,7 +708,7 @@ function buildRearBumper(materials: CarMaterials): THREE.Group {
   for (const sign of [-1, 1] as const) {
     const lamp = buildBackupLight(materials)
     // The valance bows forward toward its ends (see buildRearValance); sit the lamp in that bow.
-    const bow = 2 * (BACKUP_LIGHT_X / TAIL_PANEL_HALF_WIDTH) ** 2
+    const bow = rearValanceBow(BACKUP_LIGHT_X)
     lamp.position.set(sign * BACKUP_LIGHT_X, BACKUP_LIGHT_Y, TAIL_Z + bow - 0.6)
     group.add(lamp)
   }
@@ -828,19 +823,32 @@ function buildHoodPin(materials: CarMaterials): THREE.Group {
 // Side (quarter) scoops
 // -------------------------------------------------------------------------------------------
 
+/**
+ * The Mach 1 quarter scoop: it grows out of the panel toward the front, where a dark mouth faces
+ * the airflow behind the door.
+ */
 function buildSideScoop(materials: CarMaterials, sign: number): THREE.Group {
   const group = new THREE.Group()
+  const steps = 14
+  const across = 16
+  const point = (t: number, v: number, scale = 1): THREE.Vector3 => {
+    const eased = t * t * (3 - 2 * t)
+    const y = v * scale * (SIDE_SCOOP_HEIGHT / 2) * (0.5 + 0.5 * eased)
+    const z = THREE.MathUtils.lerp(-SIDE_SCOOP_LENGTH / 2, SIDE_SCOOP_LENGTH / 2, t)
+    const skin = sectionHalfWidth(stationAt(SIDE_SCOOP_Z + z), SIDE_SCOOP_Y + y, false) - BODY_HALF_WIDTH
+    const proud = SIDE_SCOOP_PROUD * eased * (1 - Math.abs(v) ** 4) * scale
+    return new THREE.Vector3(sign * (skin + proud - 0.03), y, z)
+  }
+  const ring = (t: number, scale = 1) => Array.from({ length: across + 1 }, (_, i) => point(t, (i / across) * 2 - 1, scale))
+  const rows = Array.from({ length: steps + 1 }, (_, i) => ring(i / steps))
+  const base = (row: readonly THREE.Vector3[], inset: number) => row.map((p) => new THREE.Vector3(sign * (point(1, 0).x * sign - SIDE_SCOOP_PROUD - inset), p.y, p.z))
+  const front = rows[steps]!
+  group.add(finish(new THREE.Mesh(mergeGeometries([loft(rows, sign > 0), loft([front, base(front, 0.1)], sign > 0)]), materials.paint)))
 
-  const blister = finish(new THREE.Mesh(new RoundedBoxGeometry(SIDE_SCOOP_PROUD, SIDE_SCOOP_HEIGHT, SIDE_SCOOP_LENGTH, 3, 0.5), materials.paint))
-  blister.position.x = sign * (SIDE_SCOOP_PROUD / 2)
-  group.add(blister)
-
-  const opening = finish(
-    new THREE.Mesh(new THREE.PlaneGeometry(SIDE_SCOOP_PROUD - SIDE_SCOOP_OPENING_INSET, SIDE_SCOOP_HEIGHT - SIDE_SCOOP_OPENING_INSET), materials.blackTrim),
-  )
-  opening.position.set(sign * (SIDE_SCOOP_PROUD / 2), 0, SIDE_SCOOP_LENGTH / 2 - 0.15)
-  group.add(opening)
-
+  const mouthTop = ring(1, 0.82).map((p) => p.setZ(p.z + 0.03))
+  const mouth = finish(new THREE.Mesh(loft([mouthTop, base(mouthTop, -0.04)]), materials.interiorBlack))
+  ;(mouth.geometry as THREE.BufferGeometry).computeVertexNormals()
+  group.add(mouth)
   return group
 }
 
@@ -924,7 +932,7 @@ function buildBlockLetters(
  * One word's letters placed individually along the curved body side rather than on a flat
  * plane: letter `i` sits at its own z (evenly spaced from `zStart` to `zEnd`), its back face on
  * the body skin (`sectionHalfWidth` at that z and `y`, plus `BADGE_STANDOFF`), rotated so its
- * front face points outward (+X for the passenger side, -X for the driver side).
+ * front face points outward (+X for the driver side, -X for the passenger side).
  */
 function buildSideWord(
   text: string,
@@ -941,8 +949,8 @@ function buildSideWord(
   const count = text.length
   for (let i = 0; i < count; i++) {
     const t = count > 1 ? i / (count - 1) : 0
-    // A viewer outside the driver side sees the nose on their right, so the word runs rear to
-    // front there and front to rear on the passenger side; either way it reads left to right.
+    // A viewer outside the passenger side sees the nose on their right, so the word runs rear to
+    // front there and front to rear on the driver side; either way it reads left to right.
     const z = side < 0 ? THREE.MathUtils.lerp(zEnd, zStart, t) : THREE.MathUtils.lerp(zStart, zEnd, t)
     const glyph = buildGlyphMesh(text[i]!, cellSize, depth, material)
     const halfWidth = sectionHalfWidth(stationAt(z), y, false)
@@ -1057,34 +1065,41 @@ function buildRearLouvers(materials: CarMaterials): THREE.Group {
 // Mirrors
 // -------------------------------------------------------------------------------------------
 
-function buildMirror(materials: CarMaterials): THREE.Group {
+/** A bullet racing mirror on a swept foot that stands on the door's shoulder. */
+function buildMirror(materials: CarMaterials, sign: number): THREE.Group {
   const group = new THREE.Group()
+  const half = MIRROR_BODY_LENGTH / 2
+  const shell = new THREE.LatheGeometry(
+    Array.from({ length: 13 }, (_, i) => {
+      const t = i / 12
+      return new THREE.Vector2(MIRROR_BODY_RADIUS * Math.sqrt(Math.max(0, 1 - (1 - t) ** 2.4)), half - t * MIRROR_BODY_LENGTH)
+    }).reverse(),
+    28,
+  )
+  shell.rotateX(Math.PI / 2)
+  group.add(finish(new THREE.Mesh(shell, materials.paint)))
 
-  const bodyProfile = [
-    new THREE.Vector2(0, MIRROR_BODY_LENGTH / 2),
-    new THREE.Vector2(MIRROR_BODY_RADIUS * 0.5, MIRROR_BODY_LENGTH * 0.25),
-    new THREE.Vector2(MIRROR_BODY_RADIUS, -MIRROR_BODY_LENGTH * 0.1),
-    new THREE.Vector2(MIRROR_BODY_RADIUS * 0.85, -MIRROR_BODY_LENGTH / 2),
-  ]
-  const bodyGeometry = new THREE.LatheGeometry(bodyProfile, 20)
-  bodyGeometry.rotateX(Math.PI / 2)
-  const body = finish(new THREE.Mesh(bodyGeometry, materials.paint))
-  group.add(body)
-
-  const face = finish(new THREE.Mesh(new THREE.CircleGeometry(MIRROR_FACE_RADIUS, 20), materials.chrome))
+  const face = finish(new THREE.Mesh(new THREE.CircleGeometry(MIRROR_BODY_RADIUS - 0.12, 28), materials.chrome))
   face.rotation.y = Math.PI
-  face.position.z = -MIRROR_BODY_LENGTH / 2 + 0.05
+  face.position.z = -half - 0.02
   group.add(face)
+  const rim = finish(new THREE.Mesh(new THREE.TorusGeometry(MIRROR_BODY_RADIUS - 0.06, 0.12, 8, 32), materials.chrome))
+  rim.position.z = -half
+  group.add(rim)
 
-  const stalk = finish(new THREE.Mesh(new THREE.CylinderGeometry(MIRROR_STALK_RADIUS, MIRROR_STALK_RADIUS * 1.3, MIRROR_STALK_LENGTH, 10), materials.paint))
-  stalk.rotation.x = Math.PI / 2.6
-  stalk.position.set(0, -MIRROR_STALK_LENGTH / 2.4, -MIRROR_STALK_LENGTH / 3)
-  group.add(stalk)
-
-  const base = finish(new THREE.Mesh(new THREE.CylinderGeometry(MIRROR_BASE_RADIUS, MIRROR_BASE_RADIUS * 1.1, 0.5, 12), materials.paint))
-  base.position.y = -MIRROR_STALK_LENGTH * 0.85
-  group.add(base)
-
+  // The foot follows the shoulder it is bolted to, so there is never daylight under it.
+  const shoulder = stationAt(MIRROR_Z).belt
+  const foot = new THREE.Vector3(sign * (shoulder[0] - MIRROR_X - 0.35), shoulder[1] - MIRROR_Y - 0.1, 0)
+  const rows = Array.from({ length: 9 }, (_, i) => {
+    const t = i / 8
+    const centre = foot.clone().lerp(new THREE.Vector3(0, -MIRROR_BODY_RADIUS * 0.6, 0.3), t)
+    const flare = 1 + 0.9 * (1 - t) ** 3
+    return Array.from({ length: 17 }, (_, j) => {
+      const angle = (j / 16) * Math.PI * 2
+      return new THREE.Vector3(centre.x + 0.42 * flare * Math.cos(angle), centre.y, centre.z + 1.05 * flare * Math.sin(angle))
+    })
+  })
+  group.add(finish(new THREE.Mesh(loft(rows, true), materials.paint)))
   return group
 }
 
@@ -1100,10 +1115,10 @@ function buildDoorHandle(materials: CarMaterials, sign: number): THREE.Group {
 
   const button = finish(new THREE.Mesh(new THREE.CylinderGeometry(DOOR_HANDLE_BUTTON_RADIUS, DOOR_HANDLE_BUTTON_RADIUS, 0.4, 14), materials.chrome))
   button.rotation.z = Math.PI / 2
-  button.position.set(-0.6, 0, 0)
+  button.position.set(sign * 0.6, 0, 0)
   group.add(button)
 
-  if (sign < 0) {
+  if (sign > 0) {
     const lock = finish(new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 0.6, 12), materials.chrome))
     lock.rotation.z = Math.PI / 2
     lock.position.set(0, -DOOR_HANDLE_LOCK_DROP, 0)
@@ -1188,13 +1203,13 @@ function buildWipers(materials: CarMaterials): THREE.Group {
   const y = WINDSHIELD_BASE_Y + 0.6
   const z = WINDSHIELD_BASE_Z
 
-  const left = buildWiperArm(materials, WIPER_PIVOT_LEFT_X, WIPER_LEFT_SPAN[0])
-  left.position.set(WIPER_PIVOT_LEFT_X, y, z)
-  group.add(left)
+  const driver = buildWiperArm(materials, WIPER_PIVOT_DRIVER_X, WIPER_DRIVER_SPAN[0])
+  driver.position.set(WIPER_PIVOT_DRIVER_X, y, z)
+  group.add(driver)
 
-  const right = buildWiperArm(materials, WIPER_PIVOT_RIGHT_X, WIPER_RIGHT_SPAN[1])
-  right.position.set(WIPER_PIVOT_RIGHT_X, y, z)
-  group.add(right)
+  const passenger = buildWiperArm(materials, WIPER_PIVOT_PASSENGER_X, WIPER_PASSENGER_SPAN[1])
+  passenger.position.set(WIPER_PIVOT_PASSENGER_X, y, z)
+  group.add(passenger)
 
   return group
 }
@@ -1209,15 +1224,15 @@ export function buildTrim(materials: CarMaterials): PartBuild[] {
   const grille = tagPart(buildGrille(materials), 'grille')
   parts.push({ id: 'grille', objects: [grille] })
 
-  const headlightLeft = tagPart(buildHeadlightSide(materials, -1), 'headlights')
-  const headlightRight = tagPart(buildHeadlightSide(materials, 1), 'headlights')
-  parts.push({ id: 'headlights', objects: [headlightLeft, headlightRight] })
+  const headlightPassenger = tagPart(buildHeadlightSide(materials, -1), 'headlights')
+  const headlightDriver = tagPart(buildHeadlightSide(materials, 1), 'headlights')
+  parts.push({ id: 'headlights', objects: [headlightPassenger, headlightDriver] })
 
-  const taillightLeft = tagPart(buildTaillightCluster(materials), 'taillights')
-  taillightLeft.position.set(-TAILLIGHT_CENTER_X, TAILLIGHT_Y, TAILLIGHT_Z)
-  const taillightRight = tagPart(buildTaillightCluster(materials), 'taillights')
-  taillightRight.position.set(TAILLIGHT_CENTER_X, TAILLIGHT_Y, TAILLIGHT_Z)
-  parts.push({ id: 'taillights', objects: [taillightLeft, taillightRight] })
+  const taillightPassenger = tagPart(buildTaillightCluster(materials), 'taillights')
+  taillightPassenger.position.set(-TAILLIGHT_CENTER_X, TAILLIGHT_Y, TAILLIGHT_Z)
+  const taillightDriver = tagPart(buildTaillightCluster(materials), 'taillights')
+  taillightDriver.position.set(TAILLIGHT_CENTER_X, TAILLIGHT_Y, TAILLIGHT_Z)
+  parts.push({ id: 'taillights', objects: [taillightPassenger, taillightDriver] })
 
   const frontBumper = tagPart(buildFrontBumper(materials), 'frontBumper')
   parts.push({ id: 'frontBumper', objects: [frontBumper] })
@@ -1229,19 +1244,19 @@ export function buildTrim(materials: CarMaterials): PartBuild[] {
   parts.push({ id: 'hoodScoop', objects: [hoodScoop] })
 
   const hoodPins = new THREE.Group()
-  const hoodPinLeft = buildHoodPin(materials)
-  hoodPinLeft.position.set(-HOOD_PIN_X, 0, HOOD_PIN_Z)
-  const hoodPinRight = buildHoodPin(materials)
-  hoodPinRight.position.set(HOOD_PIN_X, 0, HOOD_PIN_Z)
-  hoodPins.add(hoodPinLeft, hoodPinRight)
+  const hoodPinPassenger = buildHoodPin(materials)
+  hoodPinPassenger.position.set(-HOOD_PIN_X, 0, HOOD_PIN_Z)
+  const hoodPinDriver = buildHoodPin(materials)
+  hoodPinDriver.position.set(HOOD_PIN_X, 0, HOOD_PIN_Z)
+  hoodPins.add(hoodPinPassenger, hoodPinDriver)
   tagPart(hoodPins, 'hoodPins')
   parts.push({ id: 'hoodPins', objects: [hoodPins] })
 
-  const sideScoopLeft = tagPart(buildSideScoop(materials, -1), 'sideScoops')
-  sideScoopLeft.position.set(-BODY_HALF_WIDTH, SIDE_SCOOP_Y, SIDE_SCOOP_Z)
-  const sideScoopRight = tagPart(buildSideScoop(materials, 1), 'sideScoops')
-  sideScoopRight.position.set(BODY_HALF_WIDTH, SIDE_SCOOP_Y, SIDE_SCOOP_Z)
-  parts.push({ id: 'sideScoops', objects: [sideScoopLeft, sideScoopRight] })
+  const sideScoopPassenger = tagPart(buildSideScoop(materials, -1), 'sideScoops')
+  sideScoopPassenger.position.set(-BODY_HALF_WIDTH, SIDE_SCOOP_Y, SIDE_SCOOP_Z)
+  const sideScoopDriver = tagPart(buildSideScoop(materials, 1), 'sideScoops')
+  sideScoopDriver.position.set(BODY_HALF_WIDTH, SIDE_SCOOP_Y, SIDE_SCOOP_Z)
+  parts.push({ id: 'sideScoops', objects: [sideScoopPassenger, sideScoopDriver] })
 
   const badges = tagPart(buildBadges(materials), 'badges')
   parts.push({ id: 'badges', objects: [badges] })
@@ -1249,28 +1264,28 @@ export function buildTrim(materials: CarMaterials): PartBuild[] {
   const rearLouvers = tagPart(buildRearLouvers(materials), 'rearLouvers')
   parts.push({ id: 'rearLouvers', objects: [rearLouvers] })
 
-  const mirrorLeft = tagPart(buildMirror(materials), 'mirrors')
-  mirrorLeft.position.set(-MIRROR_X, MIRROR_Y, MIRROR_Z)
-  const mirrorRight = tagPart(buildMirror(materials), 'mirrors')
-  mirrorRight.position.set(MIRROR_X, MIRROR_Y, MIRROR_Z)
-  parts.push({ id: 'mirrors', objects: [mirrorLeft, mirrorRight] })
+  const mirrorPassenger = tagPart(buildMirror(materials, -1), 'mirrors')
+  mirrorPassenger.position.set(-MIRROR_X, MIRROR_Y, MIRROR_Z)
+  const mirrorDriver = tagPart(buildMirror(materials, 1), 'mirrors')
+  mirrorDriver.position.set(MIRROR_X, MIRROR_Y, MIRROR_Z)
+  parts.push({ id: 'mirrors', objects: [mirrorPassenger, mirrorDriver] })
 
-  const doorHandleLeft = tagPart(buildDoorHandle(materials, -1), 'doorHandles')
-  doorHandleLeft.position.set(-(BODY_HALF_WIDTH + 0.3), DOOR_HANDLE_Y, DOOR_HANDLE_Z)
-  const doorHandleRight = tagPart(buildDoorHandle(materials, 1), 'doorHandles')
-  doorHandleRight.position.set(BODY_HALF_WIDTH + 0.3, DOOR_HANDLE_Y, DOOR_HANDLE_Z)
-  parts.push({ id: 'doorHandles', objects: [doorHandleLeft, doorHandleRight] })
+  const doorHandlePassenger = tagPart(buildDoorHandle(materials, -1), 'doorHandles')
+  doorHandlePassenger.position.set(-(BODY_HALF_WIDTH + 0.2), DOOR_HANDLE_Y, DOOR_HANDLE_Z)
+  const doorHandleDriver = tagPart(buildDoorHandle(materials, 1), 'doorHandles')
+  doorHandleDriver.position.set(BODY_HALF_WIDTH + 0.2, DOOR_HANDLE_Y, DOOR_HANDLE_Z)
+  parts.push({ id: 'doorHandles', objects: [doorHandlePassenger, doorHandleDriver] })
 
   const fuelCap = tagPart(buildFuelCap(materials), 'fuelCap')
   fuelCap.position.set(0, FUEL_CAP_Y, TAIL_PANEL_FACE_Z - 0.3)
   parts.push({ id: 'fuelCap', objects: [fuelCap] })
 
   const exhaustTips = new THREE.Group()
-  const exhaustTipLeft = buildExhaustTip(materials)
-  exhaustTipLeft.position.set(-EXHAUST_TIP_X, EXHAUST_TIP_Y, TAIL_Z + 2.5)
-  const exhaustTipRight = buildExhaustTip(materials)
-  exhaustTipRight.position.set(EXHAUST_TIP_X, EXHAUST_TIP_Y, TAIL_Z + 2.5)
-  exhaustTips.add(exhaustTipLeft, exhaustTipRight)
+  const exhaustTipPassenger = buildExhaustTip(materials)
+  exhaustTipPassenger.position.set(-EXHAUST_TIP_X, EXHAUST_TIP_Y, TAIL_Z + 2.5)
+  const exhaustTipDriver = buildExhaustTip(materials)
+  exhaustTipDriver.position.set(EXHAUST_TIP_X, EXHAUST_TIP_Y, TAIL_Z + 2.5)
+  exhaustTips.add(exhaustTipPassenger, exhaustTipDriver)
   tagPart(exhaustTips, 'exhaustTips')
   parts.push({ id: 'exhaustTips', objects: [exhaustTips] })
 

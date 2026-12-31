@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import {
+  BELT_TUMBLEHOME,
   BELT_Y,
   BODY_HALF_WIDTH,
   DECK_Y,
@@ -27,7 +28,6 @@ import {
   ROOF_PEAK_Z,
   ROOF_REAR_Z,
   ROOF_Y,
-  TAIL_BOTTOM_Y,
   TAIL_CORNER_RADIUS,
   TAIL_HALF_WIDTH,
   TAIL_TOP_Y,
@@ -120,18 +120,48 @@ function mixStation(a: Station, b: Station, t: number, z: number): Station {
 }
 
 // -------------------------------------------------------------------------------------------
-// Anchor stations, taken straight from the spec's numbers.
+// Anchor stations.
 // -------------------------------------------------------------------------------------------
 
-/** The nose tip: fenders wrap the outer headlight buckets here. */
-const NOSE: Station = {
+/** The fender ends as they would be if they ran straight on to the nose. */
+const NOSE_FULL: Station = {
   z: NOSE_Z,
   center: [0, HOOD_FRONT_Y],
   crease: [HOOD_HALF_WIDTH_FRONT, FENDER_CREASE_FRONT_Y],
-  belt: [NOSE_HALF_WIDTH + 1.2, NOSE_TOP_Y],
+  belt: [NOSE_HALF_WIDTH + 1, NOSE_TOP_Y],
   bulge: [NOSE_HALF_WIDTH + 1.2, 24],
   rockerTop: [NOSE_HALF_WIDTH - 1, 14],
   rockerBottom: [NOSE_HALF_WIDTH - 2, ROCKER_BOTTOM_Y + 1],
+}
+
+/** The nose tip: the fender ends round in over their last few inches, past the outer headlights. */
+const NOSE: Station = {
+  ...NOSE_FULL,
+  belt: [NOSE_HALF_WIDTH - 0.5, NOSE_TOP_Y],
+  bulge: [NOSE_HALF_WIDTH - 0.4, 24],
+  rockerTop: [NOSE_HALF_WIDTH - 2.2, 14],
+}
+/** Where that rounding begins. */
+const NOSE_CORNER_Z = NOSE_Z - 4
+
+/**
+ * How far the nose leans at height `y`: the hood and fender tops reach forward over the
+ * headlights and the sheet metal below them sweeps back to the valance, as on the 1969 car.
+ */
+export function noseLean(z: number, y: number): number {
+  const fade = THREE.MathUtils.smoothstep(z, NOSE_Z - 15, NOSE_Z)
+  const above = y - 27.5
+  return fade * (above > 0 ? 0.32 * above : -0.014 * above * above)
+}
+
+/** The crisp line along the body side, from behind the headlights to the quarter scoop. */
+export const SIDE_LINE_HEIGHT = 0.22
+const SIDE_LINE_Y = 29.8
+
+function sideLine(z: number, y: number): number {
+  const along = THREE.MathUtils.smoothstep(z, -66, -26) * (1 - THREE.MathUtils.smoothstep(z, 84, 93))
+  const offset = y - SIDE_LINE_Y
+  return SIDE_LINE_HEIGHT * along * Math.exp(-((offset / (offset > 0 ? 0.75 : 5)) ** 2))
 }
 
 /** The cowl: the hood's rear edge and the root of the fender crease. */
@@ -139,8 +169,8 @@ const COWL: Station = {
   z: HOOD_REAR_Z,
   center: [0, HOOD_REAR_Y],
   crease: [HOOD_HALF_WIDTH_REAR, FENDER_CREASE_REAR_Y],
-  belt: [BODY_HALF_WIDTH - 0.5, 34],
-  bulge: [BODY_HALF_WIDTH, 25],
+  belt: [BODY_HALF_WIDTH - 1, 34],
+  bulge: [BODY_HALF_WIDTH, 25.5],
   rockerTop: [ROCKER_HALF_WIDTH, ROCKER_TOP_Y],
   rockerBottom: [ROCKER_HALF_WIDTH - 0.5, ROCKER_BOTTOM_Y],
 }
@@ -148,8 +178,8 @@ const COWL: Station = {
 /** Door front (the A-pillar base). No crease/shoulder over the doors, so crease = belt. */
 const DOOR_FRONT: Station = {
   z: DOOR_FRONT_Z,
-  belt: [BODY_HALF_WIDTH, BELT_Y],
-  crease: [BODY_HALF_WIDTH, BELT_Y],
+  belt: [BODY_HALF_WIDTH - BELT_TUMBLEHOME, BELT_Y],
+  crease: [BODY_HALF_WIDTH - BELT_TUMBLEHOME, BELT_Y],
   bulge: [BODY_HALF_WIDTH, 25.5],
   rockerTop: [ROCKER_HALF_WIDTH, ROCKER_TOP_Y],
   rockerBottom: [ROCKER_HALF_WIDTH - 0.5, ROCKER_BOTTOM_Y],
@@ -160,8 +190,8 @@ const DOOR_FRONT: Station = {
 const DOOR_REAR_BELT_LIFT = 0.6
 const DOOR_REAR: Station = {
   z: DOOR_REAR_Z,
-  belt: [BODY_HALF_WIDTH, BELT_Y + DOOR_REAR_BELT_LIFT],
-  crease: [BODY_HALF_WIDTH, BELT_Y + DOOR_REAR_BELT_LIFT],
+  belt: [BODY_HALF_WIDTH - BELT_TUMBLEHOME, BELT_Y + DOOR_REAR_BELT_LIFT],
+  crease: [BODY_HALF_WIDTH - BELT_TUMBLEHOME, BELT_Y + DOOR_REAR_BELT_LIFT],
   bulge: [BODY_HALF_WIDTH, 25.5],
   rockerTop: [ROCKER_HALF_WIDTH, ROCKER_TOP_Y],
   rockerBottom: [ROCKER_HALF_WIDTH - 0.5, ROCKER_BOTTOM_Y],
@@ -204,19 +234,23 @@ function quarterHalfWidth(z: number): number {
   return BODY_HALF_WIDTH + (TAIL_HALF_WIDTH - BODY_HALF_WIDTH) * zT(z, TAPER_START_Z, TAIL_Z) - tailCornerTuck(z)
 }
 
-/** Where the lower body stops being quarter-panel sheet metal and becomes rear-valance height,
- * over the last few inches before the tail (the "last 4 in round down into the rear panel"). */
-const TAIL_ROUND_START_Z = TAIL_Z + 8
+/** The belt's half-width: the sides stand up straighter again toward the tail. */
+function quarterBeltHalfWidth(z: number): number {
+  return quarterHalfWidth(z) - BELT_TUMBLEHOME * (1 - 0.8 * zT(z, TAPER_START_Z, TAIL_Z))
+}
+
+/** The quarter's lower edge lifts a little over the last few inches, into the rear valance. */
+const TAIL_ROUND_START_Z = TAIL_Z + 14
+const TAIL_LOWER_EDGE_Y = 13.5
 
 function quarterRockerTopY(z: number): number {
-  if (z >= TAIL_ROUND_START_Z) return ROCKER_TOP_Y
-  return ROCKER_TOP_Y + (TAIL_BOTTOM_Y - ROCKER_TOP_Y) * zT(z, TAIL_ROUND_START_Z, TAIL_Z)
+  return ROCKER_TOP_Y + (TAIL_LOWER_EDGE_Y - ROCKER_TOP_Y) * THREE.MathUtils.smoothstep(TAIL_ROUND_START_Z - z, 0, TAIL_ROUND_START_Z - TAIL_Z)
 }
 
 function quarterDeckTop(z: number): { center: readonly [number, number]; crease: readonly [number, number] } {
   if (z > REAR_GLASS_BASE_Z) {
     // No top surface here — the trunk lid and rear glass own it. Keep the Station well-formed.
-    return { center: [0, quarterBeltY(z) + 1], crease: [quarterHalfWidth(z), quarterBeltY(z)] }
+    return { center: [0, quarterBeltY(z) + 1], crease: [quarterBeltHalfWidth(z), quarterBeltY(z)] }
   }
   const t = zT(z, REAR_GLASS_BASE_Z, TAIL_Z)
   return {
@@ -239,7 +273,7 @@ function quarterStation(z: number): Station {
     rockerBottom: [(ROCKER_HALF_WIDTH - 0.5) * scale, ROCKER_BOTTOM_Y],
     rockerTop: [ROCKER_HALF_WIDTH * scale, rockerTopY],
     bulge: [halfWidth, 25.5 + (26 - 25.5) * zT(z, DOOR_REAR_Z, QUARTER_KICK_Z)],
-    belt: [halfWidth, beltY],
+    belt: [quarterBeltHalfWidth(z), beltY],
     crease,
     center,
   }
@@ -266,9 +300,10 @@ const TAIL_CORNER_STATION_Z = [TAIL_CORNER_RADIUS, 3.5, 1.6].map((ahead) => TAIL
 
 export const STATIONS: readonly Station[] = [
   NOSE,
-  mixStation(NOSE, COWL, zT(HOOD_MID_1_Z, NOSE.z, COWL.z), HOOD_MID_1_Z),
-  mixStation(NOSE, COWL, zT(HOOD_MID_2_Z, NOSE.z, COWL.z), HOOD_MID_2_Z),
-  mixStation(NOSE, COWL, zT(HOOD_MID_3_Z, NOSE.z, COWL.z), HOOD_MID_3_Z),
+  mixStation(NOSE_FULL, COWL, zT(NOSE_CORNER_Z, NOSE.z, COWL.z), NOSE_CORNER_Z),
+  mixStation(NOSE_FULL, COWL, zT(HOOD_MID_1_Z, NOSE.z, COWL.z), HOOD_MID_1_Z),
+  mixStation(NOSE_FULL, COWL, zT(HOOD_MID_2_Z, NOSE.z, COWL.z), HOOD_MID_2_Z),
+  mixStation(NOSE_FULL, COWL, zT(HOOD_MID_3_Z, NOSE.z, COWL.z), HOOD_MID_3_Z),
   COWL,
   DOOR_FRONT,
   mixStation(DOOR_FRONT, DOOR_REAR, 0.5, DOOR_MID_Z),
@@ -344,7 +379,7 @@ export function sectionHalfWidth(station: Station, y: number, includeCrease: boo
   const points: (readonly [number, number])[] = [station.rockerBottom, station.rockerTop, station.bulge, station.belt]
   if (includeCrease) points.push(station.crease)
   const byY = [...points].sort((a, b) => a[1] - b[1]).filter((p, i, sorted) => i === 0 || p[1] > sorted[i - 1][1])
-  return curvedSample(byY.map(([x, height]) => [height, x]), y)
+  return curvedSample(byY.map(([x, height]) => [height, x]), y) + sideLine(station.z, y)
 }
 
 // -------------------------------------------------------------------------------------------
@@ -372,7 +407,7 @@ const GREENHOUSE_KEYFRAMES: readonly { z: number; top: readonly [number, number]
 export const GREENHOUSE: readonly GreenhouseStation[] = GREENHOUSE_KEYFRAMES.map(
   ({ z, top }): GreenhouseStation => ({
     z,
-    base: [quarterHalfWidth(z), quarterBeltY(z)],
+    base: [quarterBeltHalfWidth(z), quarterBeltY(z)],
     top,
   }),
 )

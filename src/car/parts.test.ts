@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import { PART_GROUPS } from './types.ts'
 import type { PartId } from './types.ts'
 import { HINGED_PARTS } from './types.ts'
-import { MIRRORED_PARTS, PART_IDS, PARTS, isHingedPart, partById, partsInGroup } from './parts.ts'
+import { MIRRORED_PARTS, PART_IDS, PARTS, isHingedPart, partById, partsInGroup,
+  stepPart } from './parts.ts'
 
 /**
  * The full catalogue, hand-written, in the order `types.ts` declares `PartId`. This is the
@@ -180,4 +181,16 @@ test('partsInGroup partitions the catalogue: every part appears in exactly one g
   }
   assert.equal(total, PARTS.length)
   assert.deepEqual([...seen].sort(), [...PART_IDS].sort())
+})
+
+test('stepPart walks the whole catalogue in both directions and wraps at the ends', () => {
+  const first = PART_IDS[0]!
+  assert.equal(stepPart(first, -1), PART_IDS.at(-1))
+  let id = first
+  for (let i = 0; i < PART_IDS.length; i++) {
+    const next = stepPart(id, 1)
+    assert.equal(stepPart(next, -1), id)
+    id = next
+  }
+  assert.equal(id, first)
 })
